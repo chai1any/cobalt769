@@ -1,0 +1,59 @@
+name: Build Release Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag"
+        required: false
+        default: "v0.1.0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: darwin-aarch64
+            dylib_ext: dylib
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch64
+            dylib_ext: so
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build cobalt769 CLI and FFI
+        run: |
+          (cd cobalt769-rs && RUSTFLAGS="" cargo build --release --locked --bin cobalt769)
+          (cd cobalt769-ffi && RUSTFLAGS="" cargo build --release --locked)
+
+      - name: Package tarball
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DYLIB_EXT: ${{ matrix.dylib_ext }}
+          VERSION: ${{ inputs.version || 'v0.1.0' }}
+        run: |
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/cobalt769/bin" "$STAGE/cobalt769/lib" "$STAGE/cobalt769/include" "$STAGE/cobalt769/python"
+          cp cobalt769-rs/target/release/cobalt769 "$STAGE/cobalt769/bin/cobalt769"
+          cp "cobalt769-ffi/target/release/libcobalt769_ffi.${DYLIB_EXT}" "$STAGE/cobalt769/lib/"
+          cp cobalt769-ffi/target/release/libcobalt769_ffi.a "$STAGE/cobalt769/lib/"
+          cp cobalt769-ffi/include/cobalt769.h "$STAGE/cobalt769/include/"
+          cp cobalt769-ffi/python/cobalt769.py "$STAGE/cobalt769/python/"
+          cp LICENSE-MIT LICENSE-APACHE SECURITY.md "$STAGE/cobalt769/"
+          mkdir -p dist
+          tar -czf "dist/cobalt769-${PLATFORM}.tar.gz" -C "$STAGE" cobalt769
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobalt769-${{ matrix.platform }}
+          path: dist/cobalt769-${{ matrix.platform }}.tar.gz
