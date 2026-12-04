@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 cobalt769 = { path = "../../cobalt769-rs" }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
 rcgen = "0.13"
 
 [profile.release]

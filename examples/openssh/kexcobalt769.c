@@ -79,8 +79,11 @@ kex_kem_cobalt769_enc(struct kex *kex,
 	}
 	if ((r = sshbuf_reserve(server_blob, COBALT769_CT_BYTES, &cp)) != 0)
 		goto out;
-	if (cobalt769_encaps(sshbuf_ptr(client_blob), cp, ss) != COBALT769_OK) {
-		r = SSH_ERR_SIGNATURE_INVALID;
+	int st = cobalt769_encaps(sshbuf_ptr(client_blob), cp, ss);
+	if (st != COBALT769_OK) {
+		r = (st == COBALT769_ERR_PUBLIC_KEY)
+		    ? SSH_ERR_SIGNATURE_INVALID
+		    : SSH_ERR_INTERNAL_ERROR;
 		goto out;
 	}
 	if ((r = ssh_digest_memory(kex->hash_alg, ss, sizeof(ss),
