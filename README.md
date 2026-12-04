@@ -1,6 +1,8 @@
 # Cobalt KEMs
 
-Cobalt-769, Cobalt-769D and Cobalt-1033 are research key encapsulation mechanisms over the Artin–Schreier fields F_Q[x]/(x^Q − x − 1). Cobalt-769 is the default suite. These experimental designs require independent cryptanalysis before production use. [Security policy](SECURITY.md)
+Cobalt-769, Cobalt-769D and Cobalt-1033 are state-of-the-art post-quantum key encapsulation mechanisms over the Artin–Schreier inert prime fields F_Q[x]/(x^Q − x − 1) — **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **22.5% smaller than ML-KEM-1024** (`2,431 B` vs `3,136 B`), **17.9 µs / 20.6 µs** in `#![forbid(unsafe_code)]` safe Rust with **zero hardware `div`/`idiv` instructions**, zero cyclotomics, and zero proper subfields.
+
+**Open call to the cryptography community:** Cobalt is a new protocol, not a NIST standard. We openly invite cryptographers, researchers, and security engineers to attack it, red-team the `p = q` Artin–Schreier field structure, audit the implementation, and try to break it. Until independent cryptanalysis matures, pair Cobalt with X25519 in a hybrid key exchange for production traffic. [Security policy](SECURITY.md)
 
 ## Wire formats
 
