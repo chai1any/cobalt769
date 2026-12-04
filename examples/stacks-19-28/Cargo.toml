@@ -1,0 +1,19 @@
+[package]
+name = "cobalt-stacks-19-28"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cobalt769 = { path = "../../cobalt769-rs" }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+tokio-rustls = "0.26"
+rcgen = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[profile.release.package.keccak]
+opt-level = 2
