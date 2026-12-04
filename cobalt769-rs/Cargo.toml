@@ -1,0 +1,57 @@
+[package]
+name = "cobalt769"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Cobalt-769 contributors"]
+license = "MIT OR Apache-2.0"
+homepage = "https://cobalt769.org"
+repository = "https://github.com/chai1any/cobalt769"
+readme = "../README.md"
+keywords = ["cryptography", "post-quantum", "kem"]
+categories = ["cryptography"]
+description = "Cobalt-769, a compact research key encapsulation mechanism (unaudited)"
+default-run = "cobalt769"
+
+[features]
+default = ["cli"]
+# The `cobalt769` file-encryption tool and its AEAD dependencies.
+cli = ["dep:aes-gcm-siv", "dep:aes"]
+# Deterministic encapsulation, raw ring multiplication and the failure
+# certificate, for tests, vectors and benchmarks.
+hazmat = []
+
+[dependencies]
+keccak = "0.1"
+aes-gcm-siv = { version = "0.11", optional = true }
+aes = { version = "0.8", features = ["zeroize"], optional = true }
+zeroize = { version = "1", features = ["derive"] }
+subtle = "2.6"
+getrandom = { version = "0.2", features = ["std"] }
+
+[dev-dependencies]
+# Tests and vectors exercise the hazmat interface.
+cobalt769 = { path = ".", features = ["hazmat"] }
+# Reference for the differential tests of the sponge in `hash.rs`.
+sha3 = "0.10"
+
+[[bin]]
+name = "cobalt769"
+path = "src/main.rs"
+required-features = ["cli"]
+
+# Measurement programs. Requiring `hazmat` keeps them out of `cargo install`.
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["hazmat"]
+
+[[bin]]
+name = "dudect"
+path = "src/bin/dudect.rs"
+required-features = ["hazmat"]
+
+# At opt-level 3 with AVX-512 enabled, LLVM's SLP vectorizer turns the scalar
+# Keccak-f[1600] rounds into vector code that is 2.2 times slower.
+[profile.release.package.keccak]
+opt-level = 2

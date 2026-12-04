@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cobalt769"
+version = "0.1.0"
+description = "Python ctypes bindings for the Cobalt-769 research KEM"
+requires-python = ">=3.10"
+license = {text = "MIT OR Apache-2.0"}
+
+[tool.setuptools]
+py-modules = ["cobalt769"]
+package-dir = {"" = "python"}

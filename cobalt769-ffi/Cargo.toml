@@ -1,0 +1,28 @@
+[package]
+name = "cobalt769-ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Cobalt-769 contributors"]
+license = "MIT OR Apache-2.0"
+homepage = "https://cobalt769.org"
+repository = "https://github.com/chai1any/cobalt769"
+readme = "../README.md"
+keywords = ["cryptography", "post-quantum", "kem"]
+categories = ["cryptography"]
+description = "C ABI for the Cobalt-769 research key encapsulation mechanism"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+cobalt769 = { path = "../cobalt769-rs", default-features = false, features = ["hazmat"] }
+
+zeroize = "1"
+
+[profile.release]
+panic = "unwind"
+
+[profile.release.package.keccak]
+opt-level = 2
