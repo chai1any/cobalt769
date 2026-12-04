@@ -196,6 +196,19 @@ make -C ../cobalt769-ffi test
 | `SECURITY.md` | Security policy |
 | `LICENSE-MIT`, `LICENSE-APACHE` | License texts |
 
+## Agent migration prompt
+
+Paste into a coding agent to integrate Cobalt into an existing repository:
+
+```text
+Integrate Cobalt (https://cobalt769.org) into this project's key exchange or file encryption:
+1. Run Cobalt locally in-process using the native Rust crate (`cobalt769`), C ABI (`cobalt769.h`), or Python SDK (`cobalt769.py`) — never call a remote HTTP API with seeds or shared secrets.
+2. Pick the suite: `cobalt769` (default, 1,739 B, fastest), `cobalt769d` (1,810 B, assumption-free DFR <= 2^-142), or `cobalt1033` (2,431 B, NIST category 5).
+3. For production traffic, combine Cobalt with X25519 in a hybrid KDF (HKDF / SHAKE-256 over both shared secrets and the handshake transcript).
+4. Expand the 48 B seed once into a `SecretKey` / `ExpandedKey` on long-lived servers instead of re-expanding per request.
+5. Validate every incoming public key before encapsulation, zeroize caller-owned secret buffers, never log seeds or shared secrets, and add round-trip, all-zero PK rejection, and 1-bit ciphertext tamper tests.
+```
+
 ## License
 
 MIT OR Apache-2.0.
