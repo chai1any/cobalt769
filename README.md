@@ -4,7 +4,7 @@ Post-quantum key encapsulation over the Artin–Schreier inert prime fields $\ma
 
 Cobalt-769 is **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **17.9 µs encaps / 20.6 µs decaps** in `#![forbid(unsafe_code)]` safe Rust, with zero cyclotomics, zero proper subfields, and zero hardware `div`/`idiv` instructions across `opt-level = z, s, 2, 3`.
 
-**This is a new protocol, not a NIST standard.** We openly invite the cryptography community to attack the $p = q$ Artin–Schreier field, audit the code, and break it if you can. [Security policy](SECURITY.md) · [How it was built](https://cobalt769.org/blog)
+**This is a new protocol, not a NIST standard.** We openly invite the cryptography community to attack the $p = q$ Artin–Schreier field, audit the code, and break it if you can. [Whitepaper](https://cobalt769.org/cobalt769.pdf) · [How it was built](https://cobalt769.org/blog) · [Security policy](SECURITY.md)
 
 ## Install
 
@@ -87,6 +87,6 @@ Migrate this project's key exchange or file encryption to Cobalt (https://cobalt
 
 ## Credits & License
 
-Created by [Chaitanya Mishra](https://chaitanya.gg) ([chaitanya@chony.si](mailto:chaitanya@chony.si), [@chai1any](https://x.com/chai1any)) at [Chony](https://chony.si), built with **Gemini 4 Neon**, **Fable 5.2**, and **Astra 6.2**.
+Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony](https://chony.si), built with **Gemini 4 Neon**, **Fable 5.2**, and **Astra 6.2**.
 
 Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
