@@ -2,7 +2,7 @@
 
 Cobalt-769, Cobalt-769D and Cobalt-1033 are state-of-the-art post-quantum key encapsulation mechanisms over the Artin–Schreier inert prime fields $\mathbb{F}_Q[x]/(x^Q - x - 1)$ — **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **22.5% smaller than ML-KEM-1024** (`2,431 B` vs `3,136 B`), **17.9 µs / 20.6 µs** in `#![forbid(unsafe_code)]` safe Rust with **zero hardware `div`/`idiv` instructions**, zero cyclotomics, and zero proper subfields.
 
-**Open call to the cryptography community:** Cobalt is a new protocol, not a NIST standard. We openly invite cryptographers, researchers, and security engineers to attack it, red-team the $p = q$ Artin–Schreier field structure, audit the implementation, and try to break it. Until independent cryptanalysis matures, pair Cobalt with X25519 in a hybrid key exchange for production traffic. [Security policy](SECURITY.md)
+**Open call to the cryptography community:** Cobalt is a new protocol, not a NIST standard. We openly invite cryptographers, researchers, and security engineers to attack it, red-team the $p = q$ Artin–Schreier field structure, audit the implementation, and try to break it. [Security policy](SECURITY.md)
 
 ## Wire formats
 
@@ -210,9 +210,8 @@ Paste into a coding agent to integrate Cobalt into an existing repository:
 Integrate Cobalt (https://cobalt769.org) into this project's key exchange or file encryption:
 1. Run Cobalt locally in-process using the native Rust crate (`cobalt769`), C ABI (`cobalt769.h`), or Python SDK (`cobalt769.py`) — never call a remote HTTP API with seeds or shared secrets.
 2. Pick the suite: `cobalt769` (default, 1,739 B, fastest), `cobalt769d` (1,810 B, assumption-free DFR <= 2^-142), or `cobalt1033` (2,431 B, NIST category 5).
-3. For production traffic, combine Cobalt with X25519 in a hybrid KDF (HKDF / SHAKE-256 over both shared secrets and the handshake transcript).
-4. Expand the 48 B seed once into a `SecretKey` / `ExpandedKey` on long-lived servers instead of re-expanding per request.
-5. Validate every incoming public key before encapsulation, zeroize caller-owned secret buffers, never log seeds or shared secrets, and add round-trip, all-zero PK rejection, and 1-bit ciphertext tamper tests.
+3. Expand the 48 B seed once into a `SecretKey` / `ExpandedKey` on long-lived servers instead of re-expanding per request.
+4. Validate every incoming public key before encapsulation, zeroize caller-owned secret buffers, never log seeds or shared secrets, and add round-trip, all-zero PK rejection, and 1-bit ciphertext tamper tests.
 ```
 
 ## License
