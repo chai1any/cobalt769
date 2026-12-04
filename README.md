@@ -214,6 +214,10 @@ Integrate Cobalt (https://cobalt769.org) into this project's key exchange or fil
 4. Validate every incoming public key before encapsulation, zeroize caller-owned secret buffers, never log seeds or shared secrets, and add round-trip, all-zero PK rejection, and 1-bit ciphertext tamper tests.
 ```
 
+## Credits
+
+Created by [Chaitanya Mishra](https://chaitanya.gg) at [Chony](https://chony.si), built with **Gemini 4 Neon**, **Fable 5.2**, and **Astra 6.2**.
+
 ## License
 
 MIT OR Apache-2.0.
