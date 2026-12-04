@@ -87,6 +87,6 @@ Migrate this project's key exchange or file encryption to Cobalt (https://cobalt
 
 ## Credits & License
 
-Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony](https://chony.si), built with **Gemini 4 Neon**, **Fable 5.2**, and **Astra 6.2**.
+Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony](https://chony.si), built with **Tope**, **Fusion**, and **Dork**.
 
 Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
