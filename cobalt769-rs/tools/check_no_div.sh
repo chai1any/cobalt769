@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails if the compiled library contains a hardware division instruction.
 #
-# The crate is built at each optimisation level given (default: z and 3) with
+# The crate is built at each optimisation level given (default: z, s, 2 and 3) with
 # all features, and its object code and binaries are disassembled. No `div` or
 # `idiv` may appear in any function of the library archive, or in any
 # `cobalt769::` function linked into a binary. The measurement harnesses
@@ -14,7 +14,7 @@ asm=$(mktemp)
 trap 'rm -f "$asm"' EXIT
 cd "$(dirname "$0")/.."
 status=0
-[ $# -gt 0 ] || set -- z 3
+[ $# -gt 0 ] || set -- z s 2 3
 for level in "$@"; do
     dir="target/divcheck-$level"
     CARGO_PROFILE_RELEASE_OPT_LEVEL="$level" \

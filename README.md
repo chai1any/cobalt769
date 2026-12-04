@@ -1,71 +1,70 @@
-# Cobalt-769
+# Cobalt KEMs
 
-Cobalt-769 is a post-quantum key encapsulation mechanism over the ring F_769[x]/(x^769 − x − 1).
+Cobalt-769, Cobalt-769D and Cobalt-1033 are research key encapsulation mechanisms over the Artin–Schreier fields F_Q[x]/(x^Q − x − 1). Cobalt-769 is the default suite. These experimental designs require independent cryptanalysis before production use. [Security policy](SECURITY.md)
 
-**Status: research preview.** Cobalt-769 is a new design. It has not been audited and is not a NIST standard. Do not use it to protect irreplaceable production secrets without independent cryptanalysis. See [SECURITY.md](SECURITY.md).
+## Wire formats
 
-## Parameters
+| Suite | Q | Q2 | Message | Public key | Ciphertext | PK + CT | Reduction vs ML-KEM |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Cobalt-769 | 769 | 360 | 33 B | 922 B | 817 B | 1,739 B | 23.5% vs 768 |
+| Cobalt-769D | 769 | 600 | 33 B | 922 B | 888 B | 1,810 B | 20.3% vs 768 |
+| Cobalt-1033 | 1033 | 448 | 44 B | 1,293 B | 1,138 B | 2,431 B | 22.5% vs 1024 |
 
-| | |
-|---|---|
-| Ring | F_769[x]/(x^769 − x − 1) |
-| Modulus | Q = 769, Q2 = 360 |
+Each suite uses a 48-byte secret seed and returns a 32-byte shared secret. Sizes exclude protocol framing. ML-KEM-768 sends 2,272 bytes and ML-KEM-1024 sends 3,136 bytes. [FIPS 203, Table 3](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=48)
 
-The polynomial x^769 − x − 1 is an Artin-Schreier polynomial, irreducible, with p = q = 769 prime. For the number field K it defines:
-
-- disc = −1 mod 769 inert
-- Gal(K/Q) = S_769
-- Aut(K/Q) = {1}
-- K has no proper subfields
-
-## Sizes
-
-| Object | Bytes |
-|---|---|
-| Public key | 922 |
-| Ciphertext | 817 |
-| Seed | 48 (384-bit) |
-| Shared secret | 32 |
-
-Public key plus ciphertext is 1,739 B. ML-KEM-768 uses 2,272 B (1,184 + 1,088), so Cobalt-769 is 533 B (23.5%) smaller.
+Raw keys carry no suite identifier. Store the suite with the key, particularly for the two 922-byte public key formats. Each suite prepends its own ASCII domain to SHAKE256 inputs (`COBALT769/`, `COBALT769D/` or `COBALT1033/`). Public-key and ciphertext digests use SHA3-384.
 
 ## Construction
 
-- **Coding.** The 264-bit (33 B) message is encoded as 24 strided blocks of the [32, 11, 12] extended BCH code across 768 coefficients. Coefficient 768 is unused. Decoding is maximum-likelihood, using a constant-time length-2048 Walsh-Hadamard transform.
-- **Multiplication.** Dual 16-bit CRT NTT with primes 12289 and 18433.
-- **Packing.** 5-level Barrett remainder tree.
-- **Hashing.** SHAKE-256 with domain prefix `COBALT769/`, on a self-wiping `keccak::f1600` sponge.
+The public key encodes `h = g/f`. Encapsulation multiplies `h` by a message-derived ternary polynomial and adds the encoded message after rounding. Decapsulation decodes, re-encrypts and selects a shared secret using implicit rejection. Polynomial encodings are fixed-length little-endian integers in radix Q or Q2. Unpacking uses a Barrett remainder tree.
 
-## Decryption failure rate
+The [32, 11, 12] extended BCH code occupies 24 strided blocks for degree 769 and 32 blocks for degree 1033. One or nine trailing coefficients, respectively, carry no message bit. Decoding scores all 2,048 codewords per block with a Walsh–Hadamard transform.
 
-Each key carries an integer WHT certificate bounding the failure rate at ≤ 2^-142. The median is 2^-165.2.
+The degree-769 suites multiply with a 2,048-point dual 16-bit CRT NTT modulo 12289 and 18433. Cobalt-1033 uses a 4,096-point NTT modulo 998244353. Before folding by the trinomial, each convolution coefficient has magnitude at most 1033 × 1032 × 224 = 238,796,544, below half the auxiliary prime. Centering therefore recovers the exact integer.
 
-These figures use a heuristic rounding-independence model. This is the same convention as the ~2^-164.8 figure for ML-KEM-768.
+## Decryption failure
+
+Key generation accepts a candidate only when its integer certificate `C / 2^448` meets the suite threshold.
+
+| Suite | Maximum accepted bound | Rounding model |
+|---|---:|---|
+| Cobalt-769 | 2^-142 | Deterministic rounding, heuristic noise model |
+| Cobalt-769D | 2^-142 | Dithered rounding, conditional Hoeffding bound |
+| Cobalt-1033 | 2^-180 | Deterministic rounding, heuristic noise model |
+
+Cobalt-769D uses four little-endian bytes of dither per coefficient. The certificate sums the exact signed forms for all weight-12 supports, upper-bounds the higher weights and includes the finite sampler’s bias. The bound holds for each accepted key and fixed message under fresh uniform encryption bytes, without a rounding-independence assumption. Applying it to the KEM’s deterministic SHAKE256 coins requires the fresh-response random-oracle interpretation.
+
+For Cobalt-1033 the median first-draw log₂ certificate was −209.06 across 512 consecutive little-endian seeds starting at zero. Eight candidates exceeded the acceptance threshold and required a retry.
 
 ## Security estimates
 
-Estimates come from lattice-estimator-rs at commit 914380675, under the GSA, using an unstructured LWE/NTRU proxy.
+Cobalt-1033 targets NIST security category 5. The following figures are model estimates in log₂ operations. They use unstructured LWE proxies and leave the security of the structured KEM open. For Cobalt-1033, both cost models selected the dual-hybrid estimate.
 
-| | MATZOV classical | ChaLoy21 quantum |
-|---|---|---|
-| Cobalt-769 | 204.27 b | 164.00 b |
-| Cobalt-769 (key) | 210.35 b | 168.18 b |
-| ML-KEM-768 | 196.22 b | 155.74 b |
+| Instance | MATZOV | ChaLoy21 |
+|---|---:|---:|
+| Cobalt-769 key | 210.35 | 168.18 |
+| Cobalt-769 ciphertext | 204.27 | 164.00 |
+| ML-KEM-768 proxy | 196.22 | 155.74 |
+| Cobalt-1033 key | 271.60 | 226.35 |
+| Cobalt-1033 ciphertext | 269.14 | 224.36 |
+| ML-KEM-1024 proxy | 262.23 | 215.37 |
+
+The 1033 runs use GSA, n = m = q = 1033, CBD(1) secrets, and either CBD(1) key errors or a Gaussian ciphertext-error surrogate with σ = 0.665628. The comparison uses n = m = 1024, q = 3329 and CBD(2) for both distributions. [Estimator revision](https://github.com/isoyuki/lattice-estimator-rs/tree/914380675fd91dc7dfcd3485026812ebf9e1d4d3) · [Reproduce the six runs](cobalt769-rs/tools/estimate_1033.sh)
 
 ## Rust
 
-The core crate is in `cobalt769-rs/`.
+The crate root exposes Cobalt-769. Use `cobalt769::cobalt769d` or `cobalt769::cobalt1033` for the same API with suite-specific key and ciphertext types.
 
 - `#![forbid(unsafe_code)]` and `#![deny(missing_docs)]`.
-- `PublicKey`, `Ciphertext`, `Seed`, `SharedSecret`, and `SecretKey` are opaque `#[repr(transparent)]` types.
+- `PublicKey`, `Ciphertext`, `Seed`, `SharedSecret`, and `SecretKey` are opaque types.
 - Secrets are `ZeroizeOnDrop`, and their `Debug` output is `[REDACTED]`.
 - `SharedSecret` equality is constant-time.
 - All-zero and non-canonical public keys are rejected.
 - `decaps` is infallible.
-- Optional features: `cli` (default) and `hazmat`.
+- The default feature is `cli`. Enable `hazmat` for deterministic vectors and certificate inspection.
 
 ```rust
-use cobalt769::{Ciphertext, PublicKey, Seed, decaps, encaps, keygen_from_seed};
+use cobalt769::cobalt1033::{Ciphertext, PublicKey, Seed, decaps, encaps, keygen_from_seed};
 
 let seed = Seed::generate()?;
 let (public_key, secret_key) = keygen_from_seed(&seed);
@@ -77,19 +76,19 @@ assert_eq!(sent, received);
 
 ## CLI
 
-The `cobalt769` binary encrypts files to a public key.
+Select the same suite for key generation, sealing and opening. Omitting `--suite` selects Cobalt-769.
 
 ```sh
 (cd cobalt769-rs && cargo build --release --locked --offline --all-features --bins)
 cli="$PWD/cobalt769-rs/target/release/cobalt769"
-"$cli" keygen recipient.pk recipient.seed
-"$cli" seal recipient.pk input.bin encrypted.c7
-"$cli" open recipient.seed encrypted.c7 recovered.bin
+"$cli" --suite cobalt769d keygen recipient.pk recipient.seed
+"$cli" --suite cobalt769d seal recipient.pk input.bin encrypted.c7
+"$cli" --suite cobalt769d open recipient.seed encrypted.c7 recovered.bin
 ```
 
-File format:
+The eight-byte envelope magic is `COBALT2\0`, `CB769D2\0` or `CB10332\0` in suite order.
 
-- Header: `COBALT2\0`, then the 817 B KEM ciphertext, then a 12 B base nonce.
+- The header holds the magic, the suite’s KEM ciphertext and a 12-byte base nonce.
 - Body: AES-256-GCM-SIV over 64 KiB chunks, streamed.
 - Nonce for chunk i: base XOR (000 || i || final).
 - AAD for chunk i: header || i || final.
@@ -113,15 +112,7 @@ make -C cobalt769-ffi build
 
 This produces `libcobalt769_ffi.so`, `libcobalt769_ffi.a`, and `include/cobalt769.h`.
 
-ABI v1 exports:
-
-- `cobalt769_abi_version`
-- `cobalt769_expand_checked`
-- `cobalt769_decaps_expanded_checked`
-- `cobalt769_expanded_key_free`
-- `cobalt769_decaps_from_seed`
-- `cobalt769_secure_wipe`
-- `cobalt769_strerror`
+ABI v1 retains the `cobalt769_` symbols. The other suite prefixes are `cobalt769d_` and `cobalt1033_`, each with its own opaque expanded-key handle. The common ABI version, error strings and secure wipe functions use the original prefix.
 
 ```c
 #include "cobalt769.h"
@@ -153,32 +144,47 @@ The Python SDK is `cobalt769-ffi/python/cobalt769.py`, with a `pyproject.toml`. 
 PYTHONPATH=cobalt769-ffi/python python3 - <<'PY'
 import cobalt769
 
-pk, seed = cobalt769.keygen()
-ct, shared = cobalt769.encaps(pk)
-with cobalt769.ExpandedKey(seed) as key:
+suite = "cobalt1033"
+pk, seed = cobalt769.keygen(suite=suite)
+ct, shared = cobalt769.encaps(pk, suite=suite)
+with cobalt769.ExpandedKey(seed, suite=suite) as key:
     assert key.decaps(ct) == shared
 PY
 ```
 
 ## Performance
 
-Measured on an AMD EPYC 9B45, CPU 12, with rustc 1.95.0 and CPython 3.13.5. Each figure is the median of 5 run medians. "Native" means `-C target-cpu=native`.
+AMD EPYC 9B45, CPU 12, rustc 1.95.0, release builds. Native adds `-C target-cpu=native`. Each entry is the median of five run medians. Each run measures 1,000 encapsulations, expanded-key decapsulations and ring products after warmup. Keygen uses 100 keys per run for Cobalt-769 and Cobalt-1033 and five for Cobalt-769D. Each timed round trip checks the recovered secret.
 
-| Operation | Iterations/run | Portable | Native |
-|---|---|---|---|
-| Rust encaps | 1,000 | 53.27 µs | 17.94 µs |
-| Rust decaps (expanded key) | 1,000 | 76.06 µs | 20.59 µs |
-| Rust NTT ring multiplication | 1,000 | 33.53 µs | 4.49 µs |
-| Rust keygen | 100 | 2,116.45 µs | 642.96 µs |
-| Python decaps (expanded key) | 500 | 79.7 µs | 24.0 µs |
+| Suite | Build | Ring multiply (µs) | Keygen (ms) | Encaps (µs) | Decaps (µs) |
+|---|---|---:|---:|---:|---:|
+| Cobalt-769 | portable | 33.6710 | 2.1399 | 53.3500 | 76.2640 |
+| Cobalt-769 | native | 4.4970 | 0.6380 | 17.9460 | 20.8410 |
+| Cobalt-769D | portable | 33.7300 | 938.1096 | 60.8565 | 84.6770 |
+| Cobalt-769D | native | 4.4870 | 915.7599 | 24.1770 | 27.4810 |
+| Cobalt-1033 | portable | 63.7250 | 3.0868 | 96.8150 | 128.4325 |
+| Cobalt-1033 | native | 43.2050 | 1.1214 | 63.9560 | 79.0790 |
 
-CLI throughput on the same machine is about 547 MB/s.
+A separate back-to-back native Cobalt-769 comparison measured 17.977 / 20.631 µs for encaps / decaps on `265f897` and 17.962 / 20.601 µs on the three-suite build (five alternating runs each). Cobalt-769D spends most of keygen evaluating 24,379,392 weight-12 signed forms. Expand its seed once for repeated decapsulation.
+
+Run `cargo run --release --features hazmat --bin bench -- 769d` from `cobalt769-rs/`, substituting `769` or `1033` for the other suites.
 
 ## Verification
 
-- **Tests.** 41/41 Rust tests pass in debug and release. The C FFI is tested as a C99 shared build and a C11 static build. The Python SDK tests pass, including 4/4 KATs. `reference/cobalt769.py` passes 50 roundtrips.
-- **Division instructions.** `cobalt769-rs/tools/check_no_div.sh` finds 0 `div`/`idiv` instructions in the core archive. It checks opt-levels z, s, 2, and 3 for portable builds, and z and 3 for native builds.
-- **Timing.** `dudect`, 3 runs of 20k samples on a native build, gives |t| = 0.311, 1.093, and 0.868. The threshold is 4.5.
+Four Python reference vectors per suite cover the complete public key, ciphertext, shared secret, 64-byte certificate, and implicit rejection of a noncanonical alias and the zero ciphertext. The four original Cobalt-769 fixtures reproduce byte-for-byte. Rust tests pass in debug and release. The C99 shared and C11 static builds exercise all three suites, and the Python SDK passes all 12 vectors.
+
+The core archive contains zero x86-64 `div` or `idiv` instructions at optimization levels z, s, 2 and 3. Native dudect runs with 10,000 valid and 10,000 mutated ciphertexts per suite measured |t| of 0.2721 (769), 1.0308 (769D) and 1.2540 (1033). The rejection threshold is 4.5.
+
+```sh
+cd cobalt769-rs
+cargo fmt --check
+cargo test --all-features --locked --offline
+cargo test --release --all-features --locked --offline
+cargo clippy --release --all-targets --all-features --locked --offline -- -D warnings
+RUSTDOCFLAGS='-D warnings' cargo doc --all-features --no-deps --locked --offline
+tools/check_no_div.sh
+make -C ../cobalt769-ffi test
+```
 
 ## Layout
 
