@@ -1,6 +1,6 @@
 # Cobalt-769 Across 50 Open Encrypted Protocols & Workflows
 
-Every row below is executed live by `cargo run --release` (`Cobalt-769` encaps + decaps + `AES-256-GCM-SIV` AEAD roundtrip + 1-bit ciphertext tamper check) on AMD EPYC 9B45 (`-C target-cpu=native`).
+> **Methodology note:** Full-stack upstream protocol integrations live in [`examples/openssh/`](../openssh/) (patched OpenSSH 10.0p2) and [`examples/tls13-rustls/`](../tls13-rustls/) (real `rustls 0.23` TLS 1.3). The 50 rows below are live `Cobalt-769` + `AES-256-GCM-SIV` wire-framing models (not 50 patched third-party daemons), each verified live with encaps/decaps + AEAD roundtrip + 1-bit ciphertext tamper rejection on AMD EPYC 9B45 (`-C target-cpu=native`).
 
 | # | Category | Protocol / Workflow | Cobalt-769 | ML-KEM-768 | Saved | Time (µs) | Status |
 |---:|---|---|---:|---:|---:|---:|---|
