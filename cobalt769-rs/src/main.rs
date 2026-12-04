@@ -16,16 +16,16 @@
 //! 64 KiB, and the last may be empty. Each chunk is bound to the header, to
 //! its position and to whether it ends the stream, so tampering, reordering,
 //! truncation and extension all fail authentication. Memory use is two chunk
-//! buffers whatever the file size.
+//! buffers whatever the file size. Cobalt-769D uses the magic `CB769D2\0`
+//! and an 888-byte ciphertext. Cobalt-1033 uses `CB10332\0` and 1,138 bytes.
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 use aes_gcm_siv::{
     Aes256GcmSiv, Nonce, Tag,
     aead::{AeadInPlace, KeyInit},
 };
-use cobalt769::{
-    CT_BYTES, Ciphertext, PK_BYTES, PublicKey, SEED_BYTES, Seed, SharedSecret, decaps, encaps,
-    keygen_from_seed,
-};
+use cobalt769::{SEED_BYTES, Seed, SharedSecret};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -42,13 +42,16 @@ Cobalt-769 research KEM: key generation and file encryption.
 Unaudited. Do not protect real data with it.
 
 Usage:
-  cobalt769 keygen <PUBLIC-KEY> <SEED>
-  cobalt769 seal   <PUBLIC-KEY> <INPUT> <OUTPUT>
-  cobalt769 open   <SEED> <INPUT> <OUTPUT>
+  cobalt769 [--suite SUITE] keygen <PUBLIC-KEY> <SEED>
+  cobalt769 [--suite SUITE] seal   <PUBLIC-KEY> <INPUT> <OUTPUT>
+  cobalt769 [--suite SUITE] open   <SEED> <INPUT> <OUTPUT>
   cobalt769 --help | --version
 
+SUITE selects cobalt769 (default), cobalt769d, or cobalt1033. Use the same
+suite for keygen, seal, and open. Keys and seeds are raw suite-specific files.
+
 Commands:
-  keygen  Write a new 922-byte public key and its 48-byte secret seed.
+  keygen  Write a new public key and its 48-byte secret seed.
   seal    Encrypt INPUT to the holder of PUBLIC-KEY.
   open    Decrypt INPUT with SEED.
 
@@ -67,13 +70,10 @@ Exit status:
   3  malformed key or envelope
   4  authentication failed: wrong key, or a tampered or truncated envelope";
 
-/// Envelope magic and version.
-const MAGIC: &[u8; 8] = b"COBALT2\0";
 /// Magic of the single-shot format of earlier builds.
 const MAGIC_V1: &[u8; 8] = b"COBALT1\0";
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
-const HEADER_BYTES: usize = MAGIC.len() + CT_BYTES + NONCE_BYTES;
 /// Plaintext bytes per chunk.
 const CHUNK_BYTES: usize = 64 * 1024;
 /// Chunk index and final flag, as appended to the associated data.
@@ -294,19 +294,19 @@ impl Sink {
 }
 
 /// The chunk cipher of one envelope.
-struct ChunkCipher {
+struct ChunkCipher<const AAD_BYTES: usize> {
     cipher: Aes256GcmSiv,
     base_nonce: [u8; NONCE_BYTES],
     /// The header followed by the position of the current chunk.
-    aad: [u8; HEADER_BYTES + POSITION_BYTES],
+    aad: [u8; AAD_BYTES],
 }
 
-impl ChunkCipher {
-    fn new(shared: &SharedSecret, header: &[u8; HEADER_BYTES]) -> Self {
-        let mut aad = [0; HEADER_BYTES + POSITION_BYTES];
-        aad[..HEADER_BYTES].copy_from_slice(header);
+impl<const AAD_BYTES: usize> ChunkCipher<AAD_BYTES> {
+    fn new(shared: &SharedSecret, header: &[u8]) -> Self {
+        let mut aad = [0; AAD_BYTES];
+        aad[..header.len()].copy_from_slice(header);
         let mut base_nonce = [0; NONCE_BYTES];
-        base_nonce.copy_from_slice(&header[HEADER_BYTES - NONCE_BYTES..]);
+        base_nonce.copy_from_slice(&header[header.len() - NONCE_BYTES..]);
         Self {
             cipher: Aes256GcmSiv::new(shared.as_bytes().into()),
             base_nonce,
@@ -319,7 +319,7 @@ impl ChunkCipher {
         let mut position = [0; POSITION_BYTES];
         position[..8].copy_from_slice(&index.to_be_bytes());
         position[8] = u8::from(last);
-        self.aad[HEADER_BYTES..].copy_from_slice(&position);
+        self.aad[AAD_BYTES - POSITION_BYTES..].copy_from_slice(&position);
         let mut nonce = self.base_nonce;
         for (n, p) in nonce[NONCE_BYTES - POSITION_BYTES..]
             .iter_mut()
@@ -379,114 +379,91 @@ fn for_each_piece(
     }
 }
 
-fn keygen(public_path: &OsStr, seed_path: &OsStr) -> Result<(), Failure> {
-    for path in [public_path, seed_path] {
-        if path == "-" {
-            return Err(Failure::usage(
-                "keygen writes keys to named files, not to -",
-            ));
-        }
-    }
-    if public_path == seed_path {
-        return Err(Failure::usage("the public key and seed paths must differ"));
-    }
-    let stage = |path: &OsStr, bytes: &[u8]| -> Result<Staged, Failure> {
-        let mut staged = Staged::create(path).map_err(|e| Failure::io(show(path), e))?;
-        staged
-            .file
-            .write_all(bytes)
-            .map_err(|e| Failure::io(show(path), e))?;
-        Ok(staged)
-    };
-    let seed = Seed::generate().map_err(Failure::system)?;
-    let (public, _) = keygen_from_seed(&seed);
-    // Both files are complete under temporary names before either appears.
-    // The public key is published first, and withdrawn again if the seed
-    // cannot follow, so a failure never leaves half of a key pair behind.
-    let public_file = stage(public_path, public.as_bytes())?;
-    let seed_file = stage(seed_path, seed.as_bytes())?;
-    public_file
-        .commit()
-        .map_err(|e| Failure::io(show(public_path), e))?;
-    seed_file.commit().map_err(|e| {
-        let _ = fs::remove_file(public_path);
-        Failure::io(show(seed_path), e)
-    })
-}
-
-fn seal(public_path: &OsStr, input_path: &OsStr, output_path: &OsStr) -> Result<(), Failure> {
-    let public = read_key::<PK_BYTES>(public_path, "public key")?;
-    let public = PublicKey::from_bytes(*public)
-        .map_err(|e| Failure::malformed(format!("{}: {e}", show(public_path))))?;
-    let mut input = open_input(input_path)?;
-    let mut output = Sink::create(output_path)?;
-
-    let (ciphertext, shared) = encaps(&public).map_err(Failure::system)?;
-    let mut header = [0; HEADER_BYTES];
-    let (magic, rest) = header.split_at_mut(MAGIC.len());
-    let (kem, nonce) = rest.split_at_mut(CT_BYTES);
-    magic.copy_from_slice(MAGIC);
-    kem.copy_from_slice(ciphertext.as_bytes());
-    getrandom::getrandom(nonce).map_err(Failure::system)?;
-    output.write(&header)?;
-
-    let mut cipher = ChunkCipher::new(&shared, &header);
-    for_each_piece(&mut input, input_path, CHUNK_BYTES, |index, last, chunk| {
-        let tag = cipher.encrypt(index, last, chunk)?;
-        output.write(chunk)?;
-        output.write(&tag)
-    })?;
-    output.finish()
-}
-
-fn open(seed_path: &OsStr, input_path: &OsStr, output_path: &OsStr) -> Result<(), Failure> {
-    let seed = Seed::from_bytes(*read_key::<SEED_BYTES>(seed_path, "seed")?);
-    let mut input = open_input(input_path)?;
-
-    // The public framing is checked before any secret-key work.
-    let mut header = [0; HEADER_BYTES];
-    let read = fill(&mut input, &mut header).map_err(|e| Failure::io(show(input_path), e))?;
-    if header.starts_with(MAGIC_V1) {
-        return Err(Failure::malformed(
-            "unsupported envelope version 1 (COBALT1)",
-        ));
-    }
-    if !header.starts_with(MAGIC) {
-        return Err(Failure::malformed("not a Cobalt-769 envelope"));
-    }
-    if read != HEADER_BYTES {
-        return Err(Failure::malformed("the envelope header is truncated"));
-    }
-    let ciphertext = Ciphertext::try_from(&header[MAGIC.len()..][..CT_BYTES])
-        .expect("the slice has the ciphertext length");
-
-    let (_, secret) = keygen_from_seed(&seed);
-    let shared = decaps(&secret, &ciphertext);
-    let mut cipher = ChunkCipher::new(&shared, &header);
-    let mut output = Sink::create(output_path)?;
-    for_each_piece(
-        &mut input,
-        input_path,
-        CHUNK_BYTES + TAG_BYTES,
-        |index, last, sealed| {
-            // A piece shorter than a tag means the stream was cut.
-            let Some(len) = sealed.len().checked_sub(TAG_BYTES) else {
-                return Err(Failure::authentication());
+// Bind the CLI to a suite once, so each operation uses its own key types,
+// sizes, and authenticated envelope identifier.
+macro_rules! cli_suite {
+    ($module:ident, $kem:path, $magic:literal) => {
+        mod $module {
+            use super::{
+                CHUNK_BYTES, ChunkCipher, Failure, MAGIC_V1, NONCE_BYTES, OsStr, POSITION_BYTES,
+                SEED_BYTES, Seed, Sink, Staged, TAG_BYTES, Write, fill, for_each_piece, fs,
+                open_input, read_key, show,
             };
-            let (chunk, tag) = sealed.split_at_mut(len);
-            cipher.decrypt(index, last, chunk, tag)?;
-            output.write(chunk)
-        },
-    )?;
-    output.finish()
+            use kem::{
+                CT_BYTES, Ciphertext, PK_BYTES, PublicKey, decaps, encaps, keygen_from_seed,
+            };
+            use $kem as kem;
+            const MAGIC: &[u8; 8] = $magic;
+            include!("cli_suite.rs");
+        }
+    };
+}
+
+cli_suite!(base, cobalt769, b"COBALT2\0");
+cli_suite!(dither, cobalt769::cobalt769d, b"CB769D2\0");
+cli_suite!(large, cobalt769::cobalt1033, b"CB10332\0");
+
+#[derive(Clone, Copy)]
+struct Commands {
+    keygen: fn(&OsStr, &OsStr) -> Result<(), Failure>,
+    seal: fn(&OsStr, &OsStr, &OsStr) -> Result<(), Failure>,
+    open: fn(&OsStr, &OsStr, &OsStr) -> Result<(), Failure>,
+}
+
+impl Commands {
+    const BASE: Self = Self {
+        keygen: base::keygen,
+        seal: base::seal,
+        open: base::open,
+    };
+    const DITHER: Self = Self {
+        keygen: dither::keygen,
+        seal: dither::seal,
+        open: dither::open,
+    };
+    const LARGE: Self = Self {
+        keygen: large::keygen,
+        seal: large::seal,
+        open: large::open,
+    };
 }
 
 fn run() -> Result<(), Failure> {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
-    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    let Some((&command, operands)) = args.split_first() else {
+    let mut operands = Vec::new();
+    let mut suite = None;
+    let mut args = args.iter().map(OsString::as_os_str);
+    let mut options = true;
+    while let Some(arg) = args.next() {
+        if options && arg == "--" {
+            options = false;
+        } else if options
+            && (arg == "--suite" || arg.to_str().is_some_and(|s| s.starts_with("--suite=")))
+        {
+            if suite.is_some() {
+                return Err(Failure::usage("--suite may be given once"));
+            }
+            let value = if arg == "--suite" {
+                args.next().and_then(OsStr::to_str)
+            } else {
+                arg.to_str().and_then(|arg| arg.strip_prefix("--suite="))
+            }
+            .ok_or_else(|| Failure::usage("--suite needs a suite name"))?;
+            let name = value.to_ascii_lowercase();
+            suite = Some(match name.as_str() {
+                "769" | "cobalt-769" | "cobalt769" => Commands::BASE,
+                "769d" | "cobalt-769d" | "cobalt769d" => Commands::DITHER,
+                "1033" | "cobalt-1033" | "cobalt1033" => Commands::LARGE,
+                _ => return Err(Failure::usage(format!("unknown suite '{value}'"))),
+            });
+        } else {
+            operands.push(arg);
+        }
+    }
+    let Some((&command, operands)) = operands.split_first() else {
         return Err(Failure::usage("missing command"));
     };
+    let commands = suite.unwrap_or(Commands::BASE);
     let stdout = |text: &str| {
         let mut out = io::stdout().lock();
         writeln!(out, "{text}")
@@ -496,9 +473,9 @@ fn run() -> Result<(), Failure> {
     match (command.to_str(), operands) {
         (Some("--help" | "-h" | "help"), _) => stdout(USAGE),
         (Some("--version" | "-V"), _) => stdout(concat!("cobalt769 ", env!("CARGO_PKG_VERSION"))),
-        (Some("keygen"), &[public, seed]) => keygen(public, seed),
-        (Some("seal"), &[public, input, output]) => seal(public, input, output),
-        (Some("open"), &[seed, input, output]) => open(seed, input, output),
+        (Some("keygen"), &[public, seed]) => (commands.keygen)(public, seed),
+        (Some("seal"), &[public, input, output]) => (commands.seal)(public, input, output),
+        (Some("open"), &[seed, input, output]) => (commands.open)(seed, input, output),
         (Some("keygen"), _) => Err(Failure::usage("keygen takes <PUBLIC-KEY> <SEED>")),
         (Some("seal"), _) => Err(Failure::usage("seal takes <PUBLIC-KEY> <INPUT> <OUTPUT>")),
         (Some("open"), _) => Err(Failure::usage("open takes <SEED> <INPUT> <OUTPUT>")),

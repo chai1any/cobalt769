@@ -25,18 +25,19 @@ def rejects(f, *args):
     raise AssertionError("expected ValueError")
 
 
-def vector(path):
+def vector(path, suite):
+    sizes = kem.suite_sizes(suite)
     with path.open("rb") as data:
         seed, msg, pk, ct, ss, _, alias, reject, zero = (
-            data.read(n) for n in (48, 33, 922, 817, 32, 64, 817, 32, 32)
+            data.read(n) for n in (sizes.seed, sizes.msg, sizes.pk, sizes.ct, sizes.ss, 64, sizes.ct, sizes.ss, sizes.ss)
         )
         check(not data.read(1))
-    check(kem.keygen_from_seed(seed) == pk)
-    check(kem._encaps_derand(pk, msg) == (ct, ss))
-    with kem.ExpandedKey(seed) as key:
+    check(kem.keygen_from_seed(seed, suite=suite) == pk)
+    check(kem._encaps_derand(pk, msg, suite=suite) == (ct, ss))
+    with kem.ExpandedKey(seed, suite=suite) as key:
         check(key.decaps(ct) == ss)
         check(key.decaps(alias) == reject)
-        check(key.decaps(bytes(817)) == zero)
+        check(key.decaps(bytes(sizes.ct)) == zero)
 
 
 def error_cleanup(seed):
@@ -46,7 +47,7 @@ def error_cleanup(seed):
         scratch.extend((source, public))
         return -4
 
-    with patch.object(kem, "_derive", failed_derive):
+    with patch.object(kem._suite("cobalt769"), "derive", failed_derive):
         try:
             kem.keygen_from_seed(seed)
         except RuntimeError:
@@ -55,7 +56,7 @@ def error_cleanup(seed):
             raise AssertionError("missing native error")
     check(all(buf.raw == bytes(len(buf)) for buf in scratch))
 
-    with patch.object(kem, "_free", wraps=kem._free) as release:
+    with patch.object(kem._suite("cobalt769"), "free", wraps=kem._suite("cobalt769").free) as release:
         with patch.object(kem, "finalize", side_effect=MemoryError):
             try:
                 kem.ExpandedKey(seed)
@@ -69,7 +70,7 @@ def error_cleanup(seed):
 def concurrent_close(seed, ct, ss):
     # Hold two readers immediately before their native calls. close must
     # reject a third reader while keeping the handle live for both originals.
-    native = kem._expanded
+    native = kem._suite("cobalt769").expanded
     ready = Barrier(3, timeout=5)
     resume = Event()
     key = kem.ExpandedKey(seed)
@@ -79,7 +80,7 @@ def concurrent_close(seed, ct, ss):
         check(resume.wait(5))
         return native(*args)
 
-    with patch.object(kem, "_expanded", held), ThreadPoolExecutor(3) as pool:
+    with patch.object(kem._suite("cobalt769"), "expanded", held), ThreadPoolExecutor(3) as pool:
         readers = [pool.submit(key.decaps, ct) for _ in range(2)]
         try:
             ready.wait()
@@ -134,9 +135,16 @@ def main():
                 samples.append(elapsed / 1000)
     key.close()
     rejects(key.decaps, ct)
-    for i in range(4):
-        vector(ROOT.parent / "cobalt769-rs/tests/vectors" / f"{i}.bin")
-    print(f"PASS: Python SDK and 4/4 reference vectors; expanded decaps "
+    vectors = ROOT.parent / "cobalt769-rs/tests/vectors"
+    for suite in ("cobalt769", "cobalt769d", "cobalt1033"):
+        folder = vectors if suite == "cobalt769" else vectors / suite
+        for i in range(4):
+            vector(folder / f"{i}.bin", suite)
+        sizes = kem.suite_sizes(suite)
+        for invalid in (bytes(sizes.pk), b"\xff" * sizes.pk, bytes(sizes.pk - 1)):
+            rejects(lambda: kem.encaps(invalid, suite=suite))
+    rejects(lambda: kem.keygen(suite="invalid"))
+    print(f"PASS: Python SDK and 12/12 reference vectors; expanded decaps "
           f"median {median(samples):.1f} us, p95 {sorted(samples)[474]:.1f} us (500 calls)")
 
 

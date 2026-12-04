@@ -1,17 +1,19 @@
-"""Cobalt-769 research KEM. Returned secret bytes are owned by the caller."""
+"""Cobalt research KEMs. Select a suite by name. Returned secret bytes belong to the caller."""
 from __future__ import annotations
 
 import ctypes as C
 from contextlib import contextmanager
 from ctypes.util import find_library
+from functools import cache
 import os
 from pathlib import Path
 from threading import Condition
-from typing import Iterator, NoReturn
+from typing import Iterator, NamedTuple, NoReturn
 from weakref import finalize
 
 __all__ = [
     "PK_BYTES", "CT_BYTES", "SEED_BYTES", "SS_BYTES", "MSG_BYTES",
+    "suite_sizes", "SuiteSizes",
     "keygen", "keygen_into", "keygen_from_seed", "encaps", "encaps_into", "decaps_from_seed", "ExpandedKey",
 ]
 
@@ -25,8 +27,8 @@ if not _path:
 _lib = C.CDLL(_path)
 
 
-def _bind(name, result, *args):
-    fn = getattr(_lib, "cobalt769_" + name)
+def _bind(name, result, *args, prefix="cobalt769"):
+    fn = getattr(_lib, prefix + "_" + name)
     fn.argtypes = args
     fn.restype = result
     return fn
@@ -38,23 +40,71 @@ except AttributeError as exc:
     raise ImportError("Cobalt-769 library has no ABI version") from exc
 if _abi_version != 1:
     raise ImportError(f"Expected Cobalt-769 ABI 1, got {_abi_version}")
-PK_BYTES, CT_BYTES, SEED_BYTES, SS_BYTES, MSG_BYTES = (
-    _bind(name + "_bytes", C.c_size_t)() for name in ("pk", "ct", "seed", "ss", "msg")
-)
-if (PK_BYTES, CT_BYTES, SEED_BYTES, SS_BYTES, MSG_BYTES) != (922, 817, 48, 32, 33):
-    raise ImportError("Incompatible Cobalt-769 library sizes")
+class SuiteSizes(NamedTuple):
+    """Lengths of the wire fields in bytes."""
+
+    pk: int
+    ct: int
+    seed: int
+    ss: int
+    msg: int
+
 
 _Buf, _Handle = C.POINTER(C.c_char), C.c_void_p
 _strerror = _bind("strerror", C.c_char_p, C.c_int)
 _wipe = _bind("secure_wipe", None, C.c_void_p, C.c_size_t)
-_keygen = _bind("keygen", C.c_int, _Buf, _Buf)
-_derive = _bind("keygen_from_seed", C.c_int, _Buf, _Buf)
-_encaps = _bind("encaps", C.c_int, _Buf, _Buf, _Buf)
-_deterministic = _bind("encaps_deterministic", C.c_int, _Buf, _Buf, _Buf, _Buf)
-_decaps = _bind("decaps_from_seed", C.c_int, _Buf, _Buf, _Buf)
-_expand = _bind("expand", C.c_int, _Buf, C.POINTER(_Handle))
-_expanded = _bind("decaps_expanded", C.c_int, _Handle, _Buf, _Buf)
-_free = _bind("expanded_key_free", C.c_int, _Handle)
+
+
+class _Bindings:
+    def __init__(self, prefix: str, expected: SuiteSizes):
+        self.sizes = SuiteSizes(*(
+            _bind(field + "_bytes", C.c_size_t, prefix=prefix)() for field in expected._fields
+        ))
+        if self.sizes != expected:
+            raise ImportError(f"Incompatible {prefix} library sizes")
+
+        def op(name, *args):
+            return _bind(name, C.c_int, *args, prefix=prefix)
+
+        self.keygen = op("keygen", _Buf, _Buf)
+        self.derive = op("keygen_from_seed", _Buf, _Buf)
+        self.encaps = op("encaps", _Buf, _Buf, _Buf)
+        self.deterministic = op("encaps_deterministic", _Buf, _Buf, _Buf, _Buf)
+        self.decaps = op("decaps_from_seed", _Buf, _Buf, _Buf)
+        self.expand = op("expand", _Buf, C.POINTER(_Handle))
+        self.expanded = op("decaps_expanded", _Handle, _Buf, _Buf)
+        self.free = op("expanded_key_free", _Handle)
+
+
+_EXPECTED = {
+    "cobalt769": SuiteSizes(922, 817, 48, 32, 33),
+    "cobalt769d": SuiteSizes(922, 888, 48, 32, 33),
+    "cobalt1033": SuiteSizes(1293, 1138, 48, 32, 44),
+}
+
+
+@cache
+def _bindings(name: str) -> _Bindings:
+    try:
+        return _Bindings(name, _EXPECTED[name])
+    except AttributeError as exc:
+        raise ImportError(f"The loaded Cobalt library lacks support for {name}") from exc
+
+
+def _suite(name: str) -> _Bindings:
+    suffix = name.lower().removeprefix("cobalt").removeprefix("-")
+    prefix = "cobalt" + suffix
+    if prefix not in _EXPECTED:
+        raise ValueError(f"Unknown Cobalt suite {name!r}")
+    return _bindings(prefix)
+
+
+def suite_sizes(suite: str = "cobalt769") -> SuiteSizes:
+    """Return the sizes of cobalt769 (default), cobalt769d, or cobalt1033."""
+    return _suite(suite).sizes
+
+
+PK_BYTES, CT_BYTES, SEED_BYTES, SS_BYTES, MSG_BYTES = suite_sizes()
 
 
 def _check(code: int) -> None:
@@ -98,75 +148,83 @@ def _output(data: bytearray | memoryview, length: int) -> C.Array:
         return (C.c_char * length).from_buffer(view)
 
 
-def keygen_into(seed: bytearray | memoryview) -> bytes:
+def keygen_into(seed: bytearray | memoryview, *, suite: str = "cobalt769") -> bytes:
     """Write the secret seed into caller-owned storage and return the public key."""
-    with _buffer(PK_BYTES) as pk:
-        _check(_keygen(pk, _output(seed, SEED_BYTES)))
+    native = _suite(suite)
+    with _buffer(native.sizes.pk) as pk:
+        _check(native.keygen(pk, _output(seed, SEED_BYTES)))
         return pk.raw
 
 
-def keygen() -> tuple[bytes, bytes]:
+def keygen(*, suite: str = "cobalt769") -> tuple[bytes, bytes]:
     """Return (public key, secret seed) using OS entropy."""
-    with _buffer(PK_BYTES) as pk, _buffer(SEED_BYTES) as seed:
-        _check(_keygen(pk, seed))
+    native = _suite(suite)
+    with _buffer(native.sizes.pk) as pk, _buffer(SEED_BYTES) as seed:
+        _check(native.keygen(pk, seed))
         return pk.raw, seed.raw
 
 
-def keygen_from_seed(seed: BytesLike) -> bytes:
+def keygen_from_seed(seed: BytesLike, *, suite: str = "cobalt769") -> bytes:
     """Derive the public key from a secret seed."""
-    with _input(seed, SEED_BYTES) as source, _buffer(PK_BYTES) as pk:
-        _check(_derive(source, pk))
+    native = _suite(suite)
+    with _input(seed, SEED_BYTES) as source, _buffer(native.sizes.pk) as pk:
+        _check(native.derive(source, pk))
         return pk.raw
 
 
-def encaps_into(pk: BytesLike, shared: bytearray | memoryview) -> bytes:
+def encaps_into(pk: BytesLike, shared: bytearray | memoryview, *, suite: str = "cobalt769") -> bytes:
     """Write the shared secret into caller-owned storage and return the ciphertext."""
-    with _input(pk, PK_BYTES) as public, _buffer(CT_BYTES) as ct:
-        _check(_encaps(public, ct, _output(shared, SS_BYTES)))
+    native = _suite(suite)
+    with _input(pk, native.sizes.pk) as public, _buffer(native.sizes.ct) as ct:
+        _check(native.encaps(public, ct, _output(shared, SS_BYTES)))
         return ct.raw
 
 
-def encaps(pk: BytesLike) -> tuple[bytes, bytes]:
+def encaps(pk: BytesLike, *, suite: str = "cobalt769") -> tuple[bytes, bytes]:
     """Return (ciphertext, shared secret) using fresh OS entropy."""
-    with _input(pk, PK_BYTES) as public, _buffer(CT_BYTES) as ct, _buffer(SS_BYTES) as ss:
-        _check(_encaps(public, ct, ss))
+    native = _suite(suite)
+    with _input(pk, native.sizes.pk) as public, _buffer(native.sizes.ct) as ct, _buffer(SS_BYTES) as ss:
+        _check(native.encaps(public, ct, ss))
         return ct.raw, ss.raw
 
 
-def _encaps_derand(pk: BytesLike, randomness: BytesLike) -> tuple[bytes, bytes]:
+def _encaps_derand(pk: BytesLike, randomness: BytesLike, *, suite: str = "cobalt769") -> tuple[bytes, bytes]:
     """Deterministic encapsulation for test vectors."""
-    with _input(pk, PK_BYTES) as public, _input(randomness, MSG_BYTES) as coins:
-        with _buffer(CT_BYTES) as ct, _buffer(SS_BYTES) as ss:
-            _check(_deterministic(public, coins, ct, ss))
+    native = _suite(suite)
+    with _input(pk, native.sizes.pk) as public, _input(randomness, native.sizes.msg) as coins:
+        with _buffer(native.sizes.ct) as ct, _buffer(SS_BYTES) as ss:
+            _check(native.deterministic(public, coins, ct, ss))
             return ct.raw, ss.raw
 
 
-def decaps_from_seed(seed: BytesLike, ct: BytesLike) -> bytes:
+def decaps_from_seed(seed: BytesLike, ct: BytesLike, *, suite: str = "cobalt769") -> bytes:
     """Expand the seed and decapsulate once."""
-    with _input(seed, SEED_BYTES) as source, _input(ct, CT_BYTES) as ciphertext:
+    native = _suite(suite)
+    with _input(seed, SEED_BYTES) as source, _input(ct, native.sizes.ct) as ciphertext:
         with _buffer(SS_BYTES) as ss:
-            _check(_decaps(source, ciphertext, ss))
+            _check(native.decaps(source, ciphertext, ss))
             return ss.raw
 
 
 class ExpandedKey:
     """Reusable secret key. Concurrent decaps calls may share one open handle."""
 
-    __slots__ = ("_condition", "_handle", "_release", "_closed", "_readers", "__weakref__")
+    __slots__ = ("_native", "_condition", "_handle", "_release", "_closed", "_readers", "__weakref__")
 
-    def __init__(self, seed: BytesLike) -> None:
+    def __init__(self, seed: BytesLike, *, suite: str = "cobalt769") -> None:
         if hasattr(self, "_condition"):
             raise RuntimeError("ExpandedKey already initialized")
+        self._native = _suite(suite)
         self._condition = Condition()
         self._handle = _Handle()
         self._closed = False
         self._readers = 0
         with _input(seed, SEED_BYTES) as source:
             try:
-                _check(_expand(source, C.byref(self._handle)))
-                self._release = finalize(self, _free, self._handle)
+                _check(self._native.expand(source, C.byref(self._handle)))
+                self._release = finalize(self, self._native.free, self._handle)
             except BaseException:
-                _free(self._handle)
+                self._native.free(self._handle)
                 raise
 
         # A live daemon reader can outlast interpreter shutdown callbacks.
@@ -194,13 +252,13 @@ class ExpandedKey:
         self._decaps(ct, _output(shared, SS_BYTES))
 
     def _decaps(self, ct: BytesLike, ss: C.Array) -> None:
-        with _input(ct, CT_BYTES) as ciphertext:
+        with _input(ct, self._native.sizes.ct) as ciphertext:
             with self._condition:
                 if self._closed:
                     raise ValueError("ExpandedKey is closed")
                 self._readers += 1
             try:
-                _check(_expanded(self._handle, ciphertext, ss))
+                _check(self._native.expanded(self._handle, ciphertext, ss))
             finally:
                 with self._condition:
                     self._readers -= 1

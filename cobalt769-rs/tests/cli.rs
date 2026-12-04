@@ -390,3 +390,36 @@ fn failed_output_is_reported() {
         .unwrap();
     assert_eq!(help.status.code(), Some(IO), "{help:?}");
 }
+
+#[test]
+fn selected_suites_roundtrip_and_authenticate_the_suite() {
+    let sandbox = Sandbox::new();
+    sandbox.fails(&["--suite", "unknown", "keygen", "x", "y"], USAGE);
+    sandbox.fails(&["keygen", "x", "y", "--suite"], USAGE);
+    fs::write(sandbox.path("plain"), b"suite-specific payload").unwrap();
+    for (suite, pk_bytes, ct_bytes, magic) in [
+        ("cobalt769d", 922, 888, b"CB769D2\0"),
+        ("cobalt1033", 1293, 1138, b"CB10332\0"),
+    ] {
+        let public = format!("{suite}.pk");
+        let seed = format!("{suite}.seed");
+        let sealed = format!("{suite}.sealed");
+        let opened = format!("{suite}.opened");
+        sandbox.ok(&["--suite", suite, "keygen", &public, &seed]);
+        assert_eq!(fs::metadata(sandbox.path(&public)).unwrap().len(), pk_bytes);
+        sandbox.ok(&["seal", "--suite", suite, &public, "plain", &sealed]);
+        let data = fs::read(sandbox.path(&sealed)).unwrap();
+        assert_eq!(&data[..8], magic);
+        assert_eq!(
+            data.len(),
+            8 + ct_bytes + 12 + 16 + b"suite-specific payload".len()
+        );
+        sandbox.fails(&["open", &seed, &sealed, &opened], MALFORMED);
+        assert!(!sandbox.path(&opened).exists());
+        sandbox.ok(&["open", &seed, &sealed, &opened, "--suite", suite]);
+        assert_eq!(
+            fs::read(sandbox.path(&opened)).unwrap(),
+            b"suite-specific payload"
+        );
+    }
+}

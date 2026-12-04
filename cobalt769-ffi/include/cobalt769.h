@@ -19,6 +19,18 @@ void cobalt769_secure_wipe(void *buf, size_t len);
 #define COBALT769_SS_BYTES    32
 #define COBALT769_MSG_BYTES   33
 
+#define COBALT769D_PK_BYTES   922
+#define COBALT769D_CT_BYTES   888
+#define COBALT769D_SEED_BYTES  48
+#define COBALT769D_SS_BYTES    32
+#define COBALT769D_MSG_BYTES   33
+
+#define COBALT1033_PK_BYTES   1293
+#define COBALT1033_CT_BYTES   1138
+#define COBALT1033_SEED_BYTES   48
+#define COBALT1033_SS_BYTES     32
+#define COBALT1033_MSG_BYTES    44
+
 enum cobalt769_status {
     COBALT769_OK = 0,
     COBALT769_ERR_NULL = -1,
@@ -29,47 +41,47 @@ enum cobalt769_status {
     COBALT769_ERR_OCCUPIED = -6
 };
 
-/** Sizes in bytes for runtime ABI checks. */
-size_t cobalt769_msg_bytes(void);
-size_t cobalt769_pk_bytes(void);
-size_t cobalt769_ct_bytes(void);
-size_t cobalt769_seed_bytes(void);
-size_t cobalt769_ss_bytes(void);
-
-/** Key and KEM operations return a cobalt769_status. Except where documented, every pointer must be non-null.
- * Byte buffers must span the declared size and outputs must be writable and
- * disjoint from inputs and other outputs. Callers validate serialized lengths
- * before calling and own the storage and erasure of their secret buffers.
- * Byte outputs are written on success only.
+/** Each suite exports the operations below with its own prefix and opaque key
+ * type. All operations return a cobalt769_status except the size queries.
+ * Pointers must be non-null unless documented. Buffers must span their
+ * declared sizes. Outputs must be writable and disjoint from all other
+ * buffers. Byte outputs are written only on success. The caller owns and
+ * erases seed, message and shared-secret buffers.
+ *
+ * keygen and encaps use OS entropy. keygen_from_seed and encaps_deterministic
+ * are deterministic (use the latter for test vectors). Zero or noncanonical
+ * public keys yield ERR_PUBLIC_KEY. Invalid ciphertexts of the correct size
+ * return OK with a pseudorandom secret specific to the key and ciphertext.
+ *
+ * expand writes an owned handle or NULL on error into an empty slot.
+ * Concurrent decaps_expanded calls may share a live handle. Call
+ * expanded_key_free once after all uses finish. Freeing NULL returns OK.
+ * Checked calls validate lengths before accessing buffers. expand_checked
+ * requires an initialized slot and preserves an occupied one.
  */
+#define COBALT_DECLARE_SUITE(prefix, caps) \
+typedef struct prefix##_expanded_key prefix##_expanded_key; \
+size_t prefix##_pk_bytes(void); \
+size_t prefix##_ct_bytes(void); \
+size_t prefix##_seed_bytes(void); \
+size_t prefix##_ss_bytes(void); \
+size_t prefix##_msg_bytes(void); \
+int prefix##_keygen(uint8_t pk[caps##_PK_BYTES], uint8_t seed[caps##_SEED_BYTES]); \
+int prefix##_keygen_from_seed(const uint8_t seed[caps##_SEED_BYTES], uint8_t pk[caps##_PK_BYTES]); \
+int prefix##_encaps(const uint8_t pk[caps##_PK_BYTES], uint8_t ct[caps##_CT_BYTES], uint8_t ss[caps##_SS_BYTES]); \
+int prefix##_encaps_deterministic(const uint8_t pk[caps##_PK_BYTES], const uint8_t msg[caps##_MSG_BYTES], uint8_t ct[caps##_CT_BYTES], uint8_t ss[caps##_SS_BYTES]); \
+int prefix##_decaps_from_seed(const uint8_t seed[caps##_SEED_BYTES], const uint8_t ct[caps##_CT_BYTES], uint8_t ss[caps##_SS_BYTES]); \
+int prefix##_expand(const uint8_t seed[caps##_SEED_BYTES], prefix##_expanded_key **out); \
+int prefix##_decaps_expanded(const prefix##_expanded_key *key, const uint8_t ct[caps##_CT_BYTES], uint8_t ss[caps##_SS_BYTES]); \
+int prefix##_encaps_checked(const uint8_t *pk, size_t pk_len, uint8_t *ct, size_t ct_len, uint8_t *ss, size_t ss_len); \
+int prefix##_expand_checked(const uint8_t *seed, size_t seed_len, prefix##_expanded_key **out); \
+int prefix##_decaps_expanded_checked(const prefix##_expanded_key *key, const uint8_t *ct, size_t ct_len, uint8_t *ss, size_t ss_len); \
+int prefix##_expanded_key_free(prefix##_expanded_key *key)
 
-/** Generate a public key and its secret seed using OS entropy. */
-int cobalt769_keygen(uint8_t pk[COBALT769_PK_BYTES], uint8_t seed[COBALT769_SEED_BYTES]);
-/** Derive the public key from a secret seed. */
-int cobalt769_keygen_from_seed(const uint8_t seed[COBALT769_SEED_BYTES], uint8_t pk[COBALT769_PK_BYTES]);
-/** Encapsulate using OS entropy. Zero and noncanonical public keys yield ERR_PUBLIC_KEY. */
-int cobalt769_encaps(const uint8_t pk[COBALT769_PK_BYTES], uint8_t ct[COBALT769_CT_BYTES], uint8_t ss[COBALT769_SS_BYTES]);
-/** Deterministic encapsulation. For test vectors. msg is secret randomness. */
-int cobalt769_encaps_deterministic(const uint8_t pk[COBALT769_PK_BYTES], const uint8_t msg[COBALT769_MSG_BYTES], uint8_t ct[COBALT769_CT_BYTES], uint8_t ss[COBALT769_SS_BYTES]);
-/** Expand the seed for this call. Invalid ciphertexts of the specified size
- * produce a deterministic rejection secret and return OK. */
-int cobalt769_decaps_from_seed(const uint8_t seed[COBALT769_SEED_BYTES], const uint8_t ct[COBALT769_CT_BYTES], uint8_t ss[COBALT769_SS_BYTES]);
-
-typedef struct cobalt769_expanded_key cobalt769_expanded_key;
-/** Write a newly owned handle into out, or NULL on error. Use an empty slot. */
-int cobalt769_expand(const uint8_t seed[COBALT769_SEED_BYTES], cobalt769_expanded_key **out);
-/** Reuse a live handle. Concurrent reads are permitted. Implicit rejection
- * also applies here. */
-int cobalt769_decaps_expanded(const cobalt769_expanded_key *key, const uint8_t ct[COBALT769_CT_BYTES], uint8_t ss[COBALT769_SS_BYTES]);
-/** Length-delimited interfaces for importing buffers. Sizes must match the
- * declared constants. A length error leaves every output unchanged.
- * expand_checked requires an initialized slot and preserves a live handle. */
-int cobalt769_encaps_checked(const uint8_t *pk, size_t pk_len, uint8_t *ct, size_t ct_len, uint8_t *ss, size_t ss_len);
-int cobalt769_expand_checked(const uint8_t *seed, size_t seed_len, cobalt769_expanded_key **out);
-int cobalt769_decaps_expanded_checked(const cobalt769_expanded_key *key, const uint8_t *ct, size_t ct_len, uint8_t *ss, size_t ss_len);
-
-/** Release a live handle once, after all concurrent calls finish. NULL returns OK. */
-int cobalt769_expanded_key_free(cobalt769_expanded_key *key);
+COBALT_DECLARE_SUITE(cobalt769, COBALT769);
+COBALT_DECLARE_SUITE(cobalt769d, COBALT769D);
+COBALT_DECLARE_SUITE(cobalt1033, COBALT1033);
+#undef COBALT_DECLARE_SUITE
 
 #ifdef __cplusplus
 }
