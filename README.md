@@ -75,16 +75,6 @@ with cobalt769.ExpandedKey(seed) as sk:
 - **No secret division:** `cobalt769-rs/tools/check_no_div.sh` finds `0` `div`/`idiv` instructions in the core archive at `opt-level = z, s, 2, 3`.
 - **Timing:** `dudect` on native builds gives $|t| = 0.44$ (`769`), $0.89$ (`769d`), and $1.62$ (`1033`), all under $4.5$.
 
-## Agent migration prompt
-
-```text
-Migrate this project's key exchange or file encryption to Cobalt (https://cobalt769.org):
-1. Run Cobalt locally in-process via the Rust crate (`cobalt769`), C ABI (`cobalt769.h`), or Python SDK (`cobalt769.py`).
-2. Pick the suite: `cobalt769` (1,739 B, 17.9/20.6 us), `cobalt769d` (1,810 B, provable DFR <= 2^-142), or `cobalt1033` (2,431 B, Category 5).
-3. Expand the 48 B seed once into a `SecretKey` / `ExpandedKey` on servers instead of re-expanding per request.
-4. Validate every incoming public key before encapsulation, zeroize caller-owned secret buffers, never log secrets, and add round-trip, all-zero PK rejection, and 1-bit tamper tests.
-```
-
 ## Credits & License
 
 Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony](https://chony.si), built with **Tow**, **Fusion**, and **Dork**.
