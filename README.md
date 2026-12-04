@@ -1,12 +1,12 @@
 # Cobalt KEMs
 
-Cobalt-769, Cobalt-769D and Cobalt-1033 are state-of-the-art post-quantum key encapsulation mechanisms over the Artin–Schreier inert prime fields F_Q[x]/(x^Q − x − 1) — **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **22.5% smaller than ML-KEM-1024** (`2,431 B` vs `3,136 B`), **17.9 µs / 20.6 µs** in `#![forbid(unsafe_code)]` safe Rust with **zero hardware `div`/`idiv` instructions**, zero cyclotomics, and zero proper subfields.
+Cobalt-769, Cobalt-769D and Cobalt-1033 are state-of-the-art post-quantum key encapsulation mechanisms over the Artin–Schreier inert prime fields $\mathbb{F}_Q[x]/(x^Q - x - 1)$ — **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **22.5% smaller than ML-KEM-1024** (`2,431 B` vs `3,136 B`), **17.9 µs / 20.6 µs** in `#![forbid(unsafe_code)]` safe Rust with **zero hardware `div`/`idiv` instructions**, zero cyclotomics, and zero proper subfields.
 
-**Open call to the cryptography community:** Cobalt is a new protocol, not a NIST standard. We openly invite cryptographers, researchers, and security engineers to attack it, red-team the `p = q` Artin–Schreier field structure, audit the implementation, and try to break it. Until independent cryptanalysis matures, pair Cobalt with X25519 in a hybrid key exchange for production traffic. [Security policy](SECURITY.md)
+**Open call to the cryptography community:** Cobalt is a new protocol, not a NIST standard. We openly invite cryptographers, researchers, and security engineers to attack it, red-team the $p = q$ Artin–Schreier field structure, audit the implementation, and try to break it. Until independent cryptanalysis matures, pair Cobalt with X25519 in a hybrid key exchange for production traffic. [Security policy](SECURITY.md)
 
 ## Wire formats
 
-| Suite | Q | Q2 | Message | Public key | Ciphertext | PK + CT | Reduction vs ML-KEM |
+| Suite | $Q$ | $Q_2$ | Message | Public key | Ciphertext | PK + CT | Reduction vs ML-KEM |
 |---|---:|---:|---:|---:|---:|---:|---|
 | Cobalt-769 | 769 | 360 | 33 B | 922 B | 817 B | 1,739 B | 23.5% vs 768 |
 | Cobalt-769D | 769 | 600 | 33 B | 922 B | 888 B | 1,810 B | 20.3% vs 768 |
@@ -18,29 +18,33 @@ Raw keys carry no suite identifier. Store the suite with the key, particularly f
 
 ## Construction
 
-The public key encodes `h = g/f`. Encapsulation multiplies `h` by a message-derived ternary polynomial and adds the encoded message after rounding. Decapsulation decodes, re-encrypts and selects a shared secret using implicit rejection. Polynomial encodings are fixed-length little-endian integers in radix Q or Q2. Unpacking uses a Barrett remainder tree.
+Over the Artin–Schreier inert prime field $R_Q = \mathbb{F}_Q[x]/(x^Q - x - 1)$ (with $\operatorname{disc}(x^Q - x - 1) \equiv -1 \pmod{Q}$, $\operatorname{Gal}(K/\mathbb{Q}) = S_Q$, and $\operatorname{Aut}(K/\mathbb{Q}) = \{1\}$):
 
-The [32, 11, 12] extended BCH code occupies 24 strided blocks for degree 769 and 32 blocks for degree 1033. One or nine trailing coefficients, respectively, carry no message bit. Decoding scores all 2,048 codewords per block with a Walsh–Hadamard transform.
+$$h = g \cdot f^{-1} \in R_Q, \qquad f = 1 + 2f', \qquad c = \left\lfloor \frac{Q_2}{2Q}\left(2(h \cdot r \bmod Q) + Q \cdot v\right) \right\rceil \bmod Q_2$$
 
-The degree-769 suites multiply with a 2,048-point dual 16-bit CRT NTT modulo 12289 and 18433. Cobalt-1033 uses a 4,096-point NTT modulo 998244353. Before folding by the trinomial, each convolution coefficient has magnitude at most 1033 × 1032 × 224 = 238,796,544, below half the auxiliary prime. Centering therefore recovers the exact integer.
+Encapsulation multiplies $h$ by a message-derived ternary polynomial $r \leftarrow \mathrm{CBD}(1)$ and adds the BCH-encoded message $v$ after rounding (or dithered rounding $c_i = \left(\lfloor (Q_2 u_i + d_i)/Q \rfloor + \frac{Q_2}{2} v_i\right) \bmod Q_2$ in Cobalt-769D). Decapsulation computes $W = c \cdot f \bmod Q_2$ over $\mathbb{Z}$, ML-decodes $v$, re-encrypts, and selects a shared secret using constant-time implicit rejection. Polynomial encodings are fixed-length little-endian integers in radix $Q$ or $Q_2$. Unpacking uses a Barrett remainder tree.
+
+The $[32, 11, 12]$ extended BCH code occupies 24 strided blocks for degree 769 and 32 blocks for degree 1033. One or nine trailing coefficients, respectively, carry no message bit. Decoding scores all $2^{11} = 2{,}048$ codewords per block with a Walsh–Hadamard transform.
+
+The degree-769 suites multiply with a 2,048-point dual 16-bit CRT NTT modulo $12289$ and $18433$. Cobalt-1033 uses a 4,096-point NTT modulo $998244353$. Before folding by the trinomial, each convolution coefficient has magnitude at most $1033 \times 1032 \times 224 = 238{,}796{,}544 < P/2$. Centering therefore recovers the exact integer.
 
 ## Decryption failure
 
-Key generation accepts a candidate only when its integer certificate `C / 2^448` meets the suite threshold.
+Key generation accepts a candidate only when its integer certificate $C / 2^{448}$ meets the suite threshold.
 
 | Suite | Maximum accepted bound | Rounding model |
 |---|---:|---|
-| Cobalt-769 | 2^-142 | Deterministic rounding, heuristic noise model |
-| Cobalt-769D | 2^-142 | Dithered rounding, conditional Hoeffding bound |
-| Cobalt-1033 | 2^-180 | Deterministic rounding, heuristic noise model |
+| Cobalt-769 | $2^{-142}$ | Deterministic rounding, heuristic noise model |
+| Cobalt-769D | $2^{-142}$ | Dithered rounding, conditional Hoeffding bound |
+| Cobalt-1033 | $2^{-180}$ | Deterministic rounding, heuristic noise model |
 
 Cobalt-769D uses four little-endian bytes of dither per coefficient. The certificate sums the exact signed forms for all weight-12 supports, upper-bounds the higher weights and includes the finite sampler’s bias. The bound holds for each accepted key and fixed message under fresh uniform encryption bytes, without a rounding-independence assumption. Applying it to the KEM’s deterministic SHAKE256 coins requires the fresh-response random-oracle interpretation.
 
-For Cobalt-1033 the median first-draw log₂ certificate was −209.06 across 512 consecutive little-endian seeds starting at zero. Eight candidates exceeded the acceptance threshold and required a retry.
+For Cobalt-1033 the median first-draw $\log_2$ certificate was $-209.06$ across 512 consecutive little-endian seeds starting at zero. Eight candidates exceeded the acceptance threshold and required a retry.
 
 ## Security estimates
 
-Cobalt-1033 targets NIST security category 5. The following figures are model estimates in log₂ operations. They use unstructured LWE proxies and leave the security of the structured KEM open. For Cobalt-1033, both cost models selected the dual-hybrid estimate.
+Cobalt-1033 targets NIST security category 5. The following figures are model estimates in $\log_2$ operations. They use unstructured LWE proxies and leave the security of the structured KEM open. For Cobalt-1033, both cost models selected the dual-hybrid estimate.
 
 | Instance | MATZOV | ChaLoy21 |
 |---|---:|---:|
@@ -51,7 +55,7 @@ Cobalt-1033 targets NIST security category 5. The following figures are model es
 | Cobalt-1033 ciphertext | 269.14 | 224.36 |
 | ML-KEM-1024 proxy | 262.23 | 215.37 |
 
-The 1033 runs use GSA, n = m = q = 1033, CBD(1) secrets, and either CBD(1) key errors or a Gaussian ciphertext-error surrogate with σ = 0.665628. The comparison uses n = m = 1024, q = 3329 and CBD(2) for both distributions. [Estimator revision](https://github.com/isoyuki/lattice-estimator-rs/tree/914380675fd91dc7dfcd3485026812ebf9e1d4d3) · [Reproduce the six runs](cobalt769-rs/tools/estimate_1033.sh)
+The 1033 runs use GSA, $n = m = q = 1033$, $\mathrm{CBD}(1)$ secrets, and either $\mathrm{CBD}(1)$ key errors or a Gaussian ciphertext-error surrogate with $\sigma = 0.665628$. The comparison uses $n = m = 1024$, $q = 3329$ and $\mathrm{CBD}(2)$ for both distributions. [Estimator revision](https://github.com/isoyuki/lattice-estimator-rs/tree/914380675fd91dc7dfcd3485026812ebf9e1d4d3) · [Reproduce the six runs](cobalt769-rs/tools/estimate_1033.sh)
 
 ## Rust
 
