@@ -18,7 +18,7 @@ Raw keys carry no suite identifier. Store the suite with the key, particularly f
 
 ## Construction
 
-Over the Artin–Schreier inert prime field $R_Q = \mathbb{F}_Q[x]/(x^Q - x - 1)$ (with $\operatorname{disc}(x^Q - x - 1) \equiv -1 \pmod{Q}$, $\operatorname{Gal}(K/\mathbb{Q}) = S_Q$, and $\operatorname{Aut}(K/\mathbb{Q}) = \{1\}$):
+Over the Artin–Schreier inert prime field $R_Q = \mathbb{F}_Q[x]/(x^Q - x - 1)$ (with $\mathrm{disc}(x^Q - x - 1) \equiv -1 \pmod{Q}$, $\mathrm{Gal}(K/\mathbb{Q}) = S_Q$, and $\mathrm{Aut}(K/\mathbb{Q}) = \{1\}$):
 
 $$h = g \cdot f^{-1} \in R_Q, \qquad f = 1 + 2f', \qquad c = \left\lfloor \frac{Q_2}{2Q}\left(2(h \cdot r \bmod Q) + Q \cdot v\right) \right\rceil \bmod Q_2$$
 
