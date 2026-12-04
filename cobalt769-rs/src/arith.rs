@@ -6,23 +6,23 @@
 //! variable-time `div` instruction (the KyberSlash class of leaks). The
 //! reciprocals themselves are public constants evaluated at compile time.
 
-use crate::{Q, Q2};
+use super::{Q, Q2};
 
 /// Shift of the signed Barrett reciprocals.
-const SHIFT: u32 = 40;
+const SHIFT: u32 = if Q <= 1024 { 40 } else { 41 };
 /// Bound on the magnitude of every input to [`mod_q`] and [`mod_q2`].
 const RANGE: i32 = 1 << 30;
 
-/// `floor(2^40 / m) + 1`, which makes the quotient estimate exact for every
-/// non-negative input below `2^40 / m`.
+/// `floor(2^SHIFT / m) + 1`, which makes the quotient estimate exact for every
+/// non-negative input below `2^SHIFT / m`.
 const fn reciprocal(m: i32) -> i64 {
     (1 << SHIFT) / m as i64 + 1
 }
 
 /// The residue of `x` in `[0, m)` for `|x| < 2^30`.
 ///
-/// With `recip = 2^40 / m + e`, `0 < e <= 1`, the estimate `x * recip / 2^40`
-/// differs from `x / m` by `x * e / 2^40`, which is less than `1 / m` in
+/// With `recip = 2^SHIFT / m + e`, `0 < e <= 1`, the estimate `x * recip / 2^SHIFT`
+/// differs from `x / m` by `x * e / 2^SHIFT`, which is less than `1 / m` in
 /// magnitude. Its floor is therefore the true quotient, except that a
 /// negative multiple of `m` comes out one too small and leaves the remainder
 /// `m`. The masked subtraction folds that case back to zero.
@@ -44,8 +44,12 @@ pub(crate) const fn mod_q(x: i32) -> i32 {
 /// `x mod Q2` in `[0, Q2)` for `|x| < 2^30`.
 #[inline(always)]
 pub(crate) const fn mod_q2(x: i32) -> i32 {
-    const RECIP: i64 = reciprocal(Q2);
-    reduce(x, Q2, RECIP)
+    mod_const::<Q2>(x)
+}
+
+#[inline(always)]
+pub(crate) const fn mod_const<const M: i32>(x: i32) -> i32 {
+    reduce(x, M, const { reciprocal(M) })
 }
 
 /// `x - m` if `x >= m`, otherwise `x`, for `0 <= x < 2m`.
@@ -68,32 +72,10 @@ pub(crate) const fn round_q_to_q2(x: i32) -> i32 {
     ((numerator * RECIP) >> 32) as i32
 }
 
-/// Quotient and remainder of `x` by the public divisor `d >= 2`, given
-/// `recip = u32::MAX / d`.
-///
-/// The estimate `x * recip / 2^32` is the quotient or one less, because
-/// `recip > 2^32 / d - 1` and `x < 2^32`. One masked step corrects it.
-#[inline(always)]
-pub(crate) const fn divrem_u32(x: u32, d: u32, recip: u32) -> (u32, u32) {
-    let q = ((x as u64 * recip as u64) >> 32) as u32;
-    let r = x - q * d;
-    let over = (r >= d) as u32;
-    (q + over, r - (d & over.wrapping_neg()))
-}
-
-/// Quotient and remainder of `x` by the public divisor `d >= 2`, given
-/// `recip = u64::MAX / d`. See [`divrem_u32`].
-#[inline(always)]
-pub(crate) const fn divrem_u64(x: u64, d: u64, recip: u64) -> (u64, u64) {
-    let q = ((x as u128 * recip as u128) >> 64) as u64;
-    let r = x - q * d;
-    let over = (r >= d) as u64;
-    (q + over, r - (d & over.wrapping_neg()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::divrem::{divrem_u32, divrem_u64};
 
     /// Inputs that cover a dense interval around zero, every multiple of the
     /// modulus neighbourhood near the range limits, and a coarse sweep.

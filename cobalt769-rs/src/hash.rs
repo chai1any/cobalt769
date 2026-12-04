@@ -1,4 +1,4 @@
-//! Hashing: SHAKE256 under the `COBALT769/` domain prefix, and SHA3-384 for
+//! Hashing: SHAKE256 under each suite’s domain prefix, and SHA3-384 for
 //! the public-key and ciphertext digests.
 //!
 //! Both are the FIPS 202 sponge over the Keccak-f\[1600\] permutation of the
@@ -9,9 +9,6 @@
 
 use crate::HASH_BYTES;
 use zeroize::{Zeroize, Zeroizing};
-
-/// Prefix of every SHAKE256 input. Part of the wire format.
-const DOMAIN: &[u8] = b"COBALT769/";
 
 /// Sponge parameters of one FIPS 202 function.
 #[derive(Clone, Copy)]
@@ -123,9 +120,9 @@ impl Reader {
 }
 
 /// The SHAKE256 output stream of `DOMAIN || label || parts...`.
-pub(crate) fn stream(label: &[u8], parts: &[&[u8]]) -> Reader {
+pub(crate) fn stream(domain: &[u8], label: &[u8], parts: &[&[u8]]) -> Reader {
     let mut sponge = Sponge::new(SHAKE256);
-    sponge.absorb(DOMAIN);
+    sponge.absorb(domain);
     sponge.absorb(label);
     for part in parts {
         sponge.absorb(part);
@@ -134,9 +131,13 @@ pub(crate) fn stream(label: &[u8], parts: &[&[u8]]) -> Reader {
 }
 
 /// The first `L` bytes of [`stream`], cleared on drop.
-pub(crate) fn shake<const L: usize>(label: &[u8], parts: &[&[u8]]) -> Zeroizing<[u8; L]> {
+pub(crate) fn shake<const L: usize>(
+    domain: &[u8],
+    label: &[u8],
+    parts: &[&[u8]],
+) -> Zeroizing<[u8; L]> {
     let mut out = Zeroizing::new([0; L]);
-    stream(label, parts).read(&mut out[..]);
+    stream(domain, label, parts).read(&mut out[..]);
     out
 }
 
@@ -194,9 +195,9 @@ mod tests {
                 // Absorb in two parts and squeeze in pieces of every
                 // alignment, across several blocks.
                 let cut = cut.min(len);
-                let mut reader = stream(b"label", &[&data[..cut], &data[cut..len]]);
+                let mut reader = stream(crate::DOMAIN, b"label", &[&data[..cut], &data[cut..len]]);
                 let mut reference = Shake256::default();
-                reference.update(DOMAIN);
+                reference.update(crate::DOMAIN);
                 reference.update(b"label");
                 reference.update(&data[..len]);
                 let mut reference = reference.finalize_xof();

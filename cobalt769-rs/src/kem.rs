@@ -5,12 +5,14 @@
 //! for the public key `h = g / f`, a ternary `r` derived from `m`, and a
 //! `[32, 11, 12]` block code. The holder of `f` recovers `m` from `c * f`.
 
-use crate::{
-    CT_BYTES, Ciphertext, Error, HASH_BYTES, MSG_BYTES, N, PK_BYTES, PublicKey, Q, Q2, Seed,
-    SharedSecret, arith, bch, certificate,
-    hash::{hash, shake, stream},
-    radix,
+use super::{
+    CT_BYTES, Ciphertext, DITHER_BYTES, DOMAIN, Error, HASH_BYTES, MSG_BYTES, N, PK_BYTES,
+    PublicKey, Q, Q2, Seed, SharedSecret, arith, bch, certificate, radix,
     ring::{self, Hat, mul_hat, ring_mul, transform},
+    round,
+};
+use crate::{
+    hash::{hash, shake, stream},
     wipe::Wipe,
 };
 use std::fmt;
@@ -80,7 +82,7 @@ fn cbd(bytes: &[u8]) -> Wipe<i32, N> {
 /// instead of re-deriving it per operation.
 pub fn keygen_from_seed(seed: &Seed) -> (PublicKey, SecretKey) {
     let seed = seed.as_bytes();
-    let mut reader = stream(b"kg", &[seed]);
+    let mut reader = stream(DOMAIN, b"kg", &[seed]);
     loop {
         let mut coins = Wipe::new([0; 2 * CBD_BYTES]);
         reader.read(&mut coins[..]);
@@ -104,7 +106,7 @@ pub fn keygen_from_seed(seed: &Seed) -> (PublicKey, SecretKey) {
         let sk = SecretKey {
             f: transform(&f),
             h: transform(&h),
-            z: shake(b"z", &[seed]),
+            z: shake(DOMAIN, b"z", &[seed]),
             hpk: hash(&pk),
             #[cfg(feature = "hazmat")]
             certificate,
@@ -129,23 +131,23 @@ pub fn keygen() -> Result<(PublicKey, SecretKey), Error> {
 fn derive(
     hpk: &[u8; HASH_BYTES],
     m: &[u8; MSG_BYTES],
-) -> Zeroizing<[u8; PREKEY_BYTES + CBD_BYTES]> {
-    shake(b"G", &[hpk, m])
+) -> Zeroizing<[u8; PREKEY_BYTES + CBD_BYTES + DITHER_BYTES]> {
+    shake(DOMAIN, b"G", &[hpk, m])
 }
 
 /// The shared secret for a pre-key and the ciphertext it travelled in.
 fn kdf(pre: &[u8], ct: &[u8; CT_BYTES]) -> SharedSecret {
-    SharedSecret::new(*shake(b"K", &[pre, &hash(ct)]))
+    SharedSecret::new(*shake(DOMAIN, b"K", &[pre, &hash(ct)]))
 }
 
 /// Deterministic encryption of `m` under the spectrum of `h`.
 fn encrypt(h: &Hat, m: &[u8; MSG_BYTES], coins: &[u8]) -> [u8; CT_BYTES] {
-    let mut u = mul_hat(h, &cbd(coins));
+    let mut u = mul_hat(h, &cbd(&coins[..CBD_BYTES]));
     let bits = bch::encode(m);
     // Rounds 2 (h r mod Q) + Q bit from Z_2Q to Z_Q2. The bit contributes
     // exactly Q2 / 2, so only h r needs the rounding.
-    for (x, &bit) in u.iter_mut().zip(bits.iter()) {
-        let rounded = arith::round_q_to_q2(arith::mod_q(*x));
+    for (i, (x, &bit)) in u.iter_mut().zip(bits.iter()).enumerate() {
+        let rounded = round(arith::mod_q(*x), &coins[CBD_BYTES..], i);
         *x = arith::reduce_once(rounded + Q2 / 2 * bit, Q2);
     }
     radix::pack::<{ Q2 as u32 }, CT_BYTES>(&u)

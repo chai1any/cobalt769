@@ -1,15 +1,16 @@
-//! The message code: 24 interleaved blocks of the `[32, 11, 12]` extended
+//! The message code: interleaved blocks of the `[32, 11, 12]` extended
 //! BCH code, with constant-time maximum-likelihood decoding.
 //!
-//! Block `b` occupies the coefficients `b + 24 j` for `j < 32`. A code bit
+//! Block `b` occupies the coefficients `b + BLOCKS * j` for `j < 32`. A code bit
 //! moves its coefficient by `Q2 / 2`. The decoder scores all 2048 codewords
 //! of a block at once with a Walsh-Hadamard transform and keeps the first
 //! best one, without a secret-dependent branch or index.
-use crate::{MSG_BYTES, N, Poly, Q2, wipe::Wipe};
+use super::{MSG_BYTES, N, Poly, Q2};
+use crate::wipe::Wipe;
 use zeroize::Zeroizing;
 
 /// Interleaved code blocks per message.
-pub(crate) const BLOCKS: usize = 24;
+pub(crate) const BLOCKS: usize = N / LENGTH;
 /// Message bits per block.
 pub(crate) const MESSAGE_BITS: usize = 11;
 /// Code bits per block.
@@ -31,7 +32,7 @@ pub(crate) const fn word(m: u32) -> u32 {
     w | ((w.count_ones() & 1) << 31)
 }
 
-/// The code bits of `m` at their coefficients. Coefficient `N - 1` is unused.
+/// The code bits of `m` at their coefficients. Trailing coefficients beyond the last block are zero.
 pub(crate) fn encode(m: &[u8; MSG_BYTES]) -> Wipe<i32, N> {
     let mut out = Wipe::new([0; N]);
     for b in 0..BLOCKS {

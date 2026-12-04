@@ -1,60 +1,56 @@
 //! Known-answer vectors from the Python reference, and interface checks.
 
-use cobalt769::{
-    hazmat::{encaps_deterministic, ring_mul},
-    *,
-};
+use cobalt769::{hazmat::ring_mul, *};
 use std::error::Error as _;
 
-/// One vector file: seed, message, public key, ciphertext, shared secret,
-/// certificate, a non-canonical alias of the ciphertext with its rejection
-/// secret, and the rejection secret of the all-zero ciphertext.
-fn check(mut data: &[u8]) {
-    fn take<'a, const L: usize>(data: &mut &'a [u8]) -> &'a [u8; L] {
-        let (v, rest) = data.split_at(L);
-        *data = rest;
-        v.try_into().unwrap()
-    }
-    let seed = Seed::from_bytes(*take(&mut data));
-    let msg = take(&mut data);
-    let (pk, sk) = keygen_from_seed(&seed);
-    assert_eq!(pk.as_bytes(), take(&mut data));
-    assert_eq!(PublicKey::try_from(&pk.as_bytes()[..]).as_ref(), Ok(&pk));
-    let (ct, ss) = encaps_deterministic(&pk, msg);
-    assert_eq!(ct.as_bytes(), take(&mut data));
-    assert_eq!(ss.as_bytes(), take(&mut data));
-    assert_eq!(decaps(&sk, &ct), ss);
-    assert_eq!(&sk.certificate_numerator(), take(&mut data));
-    let alias = Ciphertext::from_bytes(*take(&mut data));
-    assert_eq!(decaps(&sk, &alias).as_bytes(), take(&mut data));
-    let zero = Ciphertext::from_bytes([0; CT_BYTES]);
-    assert_eq!(decaps(&sk, &zero).as_bytes(), take(&mut data));
-    assert!(data.is_empty());
-    assert_eq!(
-        Ciphertext::try_from(&ct.as_bytes()[1..]),
-        Err(Error::InvalidCiphertextLength)
-    );
+macro_rules! suite_vectors {
+    ($name:ident, $suite:path, $dir:literal) => {
+        mod $name {
+            use $suite as suite;
+            mod vectors {
+                include!("common/vectors.rs");
+            }
+            #[test]
+            fn known_answers() {
+                for data in [
+                    include_bytes!(concat!("vectors/", $dir, "0.bin")),
+                    include_bytes!(concat!("vectors/", $dir, "1.bin")),
+                    include_bytes!(concat!("vectors/", $dir, "2.bin")),
+                    include_bytes!(concat!("vectors/", $dir, "3.bin")),
+                ] {
+                    vectors::check(data);
+                }
+            }
+        }
+    };
+}
+use cobalt769 as suite;
+mod vectors {
+    include!("common/vectors.rs");
 }
 
 #[test]
 fn counting_seed() {
-    check(include_bytes!("vectors/0.bin"))
+    vectors::check(include_bytes!("vectors/0.bin"));
 }
 
 #[test]
 fn zero_seed() {
-    check(include_bytes!("vectors/1.bin"))
+    vectors::check(include_bytes!("vectors/1.bin"));
 }
 
 #[test]
 fn ones_seed() {
-    check(include_bytes!("vectors/2.bin"))
+    vectors::check(include_bytes!("vectors/2.bin"));
 }
 
 #[test]
 fn retry_seed() {
-    check(include_bytes!("vectors/3.bin"));
+    vectors::check(include_bytes!("vectors/3.bin"));
 }
+
+suite_vectors!(dithered, cobalt769::cobalt769d, "cobalt769d/");
+suite_vectors!(large, cobalt769::cobalt1033, "cobalt1033/");
 
 #[test]
 fn all_zero_public_key_is_rejected() {

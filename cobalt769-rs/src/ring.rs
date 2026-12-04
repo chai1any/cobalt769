@@ -25,7 +25,7 @@ const P0: i16 = 12289;
 const P1: i16 = 18433;
 
 /// `p^-1 mod 2^16` for odd `p`, by Newton iteration.
-const fn inv_mod_2_16(p: i16) -> i16 {
+pub(crate) const fn inv_mod_2_16(p: i16) -> i16 {
     let mut x = 1u16;
     let mut i = 0;
     while i < 5 {
@@ -60,7 +60,7 @@ const fn montgomery(c: u64, p: i16) -> [i16; 2] {
 /// `x * c / 2^16 mod p` for the pair `c`, valid for `|x * c[0]| < 2^15 p`.
 /// The result is within `p / 2 + |x * c[0]| / 2^16` of zero.
 #[inline(always)]
-fn mont<const P: i16>(x: i16, c: [i16; 2]) -> i16 {
+pub(crate) fn mont<const P: i16>(x: i16, c: [i16; 2]) -> i16 {
     let hi = ((i32::from(x) * i32::from(c[0])) >> 16) as i16;
     let low = x.wrapping_mul(c[1]);
     hi.wrapping_sub(((i32::from(low) * i32::from(P)) >> 16) as i16)
@@ -237,79 +237,7 @@ pub(crate) fn ring_mul(a: &Poly, b: &Poly) -> Wipe<i32, N> {
     mul_hat(&transform(a), b)
 }
 
-/// Q as a lane modulus.
-const QL: i16 = Q as i16;
-/// Divsteps that reduce any `g` of degree below N against the modulus.
-const DIVSTEPS: usize = 2 * N - 1;
-
-/// `g0 * f - f0 * g` up to the unit `2^-16`, one lane of a divstep.
-#[inline(always)]
-fn eliminate(f: i16, g: i16, f0: [i16; 2], g0: [i16; 2]) -> i16 {
-    mont::<QL>(g, f0) - mont::<QL>(f, g0)
-}
-
-/// The inverse of the unit `a` in `F_Q[x] / (x^N - x - 1)`, coefficients in
-/// `[0, Q)`, by constant-time polynomial divsteps (Bernstein and Yang).
-///
-/// Each divstep scales `g` and `r` by the same unit `2^-16`, which leaves the
-/// swap decisions and the final quotient `v / f[0]` unchanged. Entries stay
-/// within `2 * (Q/2 + 37)` of zero, so every product is below `2^15 Q`. The
-/// swap is a masked exchange driven by a [`Choice`].
-pub(crate) fn inverse(a: &Poly) -> Wipe<i32, N> {
-    let mut f = Wipe::new([0i16; N + 1]);
-    let mut g = Wipe::new([0i16; N + 1]);
-    let mut v = Wipe::new([0i16; N + 1]);
-    let mut r = Wipe::new([0i16; N + 1]);
-    // f is the reversed modulus x^N - x - 1 and g the reversed input.
-    f[0] = 1;
-    f[N - 1] = -1;
-    f[N] = -1;
-    r[0] = 1;
-    for (out, &coefficient) in g.iter_mut().zip(a.iter().rev()) {
-        *out = mod_q(coefficient) as i16;
-    }
-    let mut delta = 1i32;
-    for _ in 0..DIVSTEPS {
-        v.copy_within(..N, 1);
-        v[0] = 0;
-        // Swap when delta > 0 and g(0) is nonzero modulo Q. The loose
-        // representative of g(0) is zero exactly when it is 0, Q or -Q.
-        let g0 = g[0];
-        let g0_zero = g0.ct_eq(&0) | g0.ct_eq(&QL) | g0.ct_eq(&-QL);
-        let delta_positive = Choice::from((delta.wrapping_neg() >> 31) as u8 & 1);
-        let swap = delta_positive & !g0_zero;
-        delta = 1 + i32::conditional_select(&delta, &-delta, swap);
-        for (f, g) in f.iter_mut().zip(g.iter_mut()) {
-            i16::conditional_swap(f, g, swap);
-        }
-        for (v, r) in v.iter_mut().zip(r.iter_mut()) {
-            i16::conditional_swap(v, r, swap);
-        }
-        let f0 = [f[0], f[0].wrapping_mul(const { inv_mod_2_16(QL) })];
-        let g0 = [g[0], g[0].wrapping_mul(const { inv_mod_2_16(QL) })];
-        for (g, &f) in g.iter_mut().zip(f.iter()) {
-            *g = eliminate(f, *g, f0, g0);
-        }
-        for (r, &v) in r.iter_mut().zip(v.iter()) {
-            *r = eliminate(v, *r, f0, g0);
-        }
-        g.copy_within(1.., 0);
-        g[N] = 0;
-    }
-    // 1 / f(0) = f(0)^(Q - 2) by a square-and-multiply over the public
-    // exponent.
-    let f0 = mod_q(i32::from(f[0]));
-    let mut scale = 1;
-    for bit in (0..10).rev() {
-        scale = mod_q(scale * scale);
-        if ((Q - 2) >> bit) & 1 != 0 {
-            scale = mod_q(scale * f0);
-        }
-    }
-    Wipe::new(std::array::from_fn(|i| {
-        mod_q(scale * i32::from(v[N - 1 - i]))
-    }))
-}
+include!("inverse.rs");
 #[cfg(test)]
 mod tests {
     use super::*;

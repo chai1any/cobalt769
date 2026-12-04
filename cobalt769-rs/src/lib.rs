@@ -1,4 +1,7 @@
-//! Cobalt-769, a compact research key encapsulation mechanism.
+//! Cobalt research key encapsulation mechanisms.
+//!
+//! The crate root exposes Cobalt-769. [`cobalt769d`] and [`cobalt1033`]
+//! expose the dithered and larger-field suites with distinct key types.
 //!
 //! **This is an unaudited implementation of a novel scheme. Do not use it to
 //! protect real data.**
@@ -51,10 +54,17 @@
 //!   failure certificate, in the `hazmat` module, for tests and benchmarks.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Suite modules instantiate the shared KEM at distinct compile-time dimensions and wire types"
+)]
 
 mod arith;
 mod bch;
 mod certificate;
+pub mod cobalt1033;
+pub mod cobalt769d;
+mod divrem;
 mod error;
 mod hash;
 #[cfg(feature = "hazmat")]
@@ -62,12 +72,25 @@ pub mod hazmat;
 mod kem;
 mod radix;
 mod ring;
+mod secret;
 mod types;
 mod wipe;
 
 pub use error::Error;
 pub use kem::{SecretKey, decaps, encaps, keygen, keygen_from_seed};
-pub use types::{Ciphertext, PublicKey, Seed, SharedSecret};
+pub use secret::{Seed, SharedSecret};
+pub use types::{Ciphertext, PublicKey};
+
+const DOMAIN: &[u8] = b"COBALT769/";
+const DITHER_BYTES: usize = 0;
+const CERT_BITS: u32 = 142;
+#[cfg(feature = "hazmat")]
+const MUL_BOUND: u32 = (Q2 / 2) as u32;
+
+#[inline(always)]
+fn round(x: i32, _: &[u8], _: usize) -> i32 {
+    arith::round_q_to_q2(x)
+}
 
 /// Degree of the ring `Z_Q[x] / (x^N - x - 1)`.
 pub const N: usize = 769;

@@ -6,9 +6,9 @@
 //! short divisions by reciprocal multiplication. Every loop bound and every
 //! divisor is a public function of B, and no step branches on the data or
 //! uses a hardware division.
+use super::{N, Poly};
 use crate::{
-    N, Poly,
-    arith::{divrem_u32, divrem_u64},
+    divrem::{divrem_u32, divrem_u64},
     wipe::Wipe,
 };
 
@@ -77,18 +77,17 @@ const fn group(base: u32) -> (usize, u64) {
     }
     (k, g)
 }
-/// Limbs of the packing accumulator: B < 2^32 bounds every encoding by 4N
-/// bytes.
-const CAP: usize = N.div_ceil(2);
+/// Every suite radix is at most Q. The largest packed value fits this many limbs.
+const CAP: usize = bytes(super::Q as u32).div_ceil(8);
 // Packing passes per sweep. Each pass has its own carry chain, so several
 // run concurrently in the out-of-order core. The group count is padded to a
 // multiple of WAVE with zero groups above digit N.
 const WAVE: usize = 4;
-const PAD: usize = N + 64 * WAVE;
+const PAD: usize = N.div_ceil(group(super::Q as u32).0).next_multiple_of(WAVE);
 // Unpacking cuts each group into at most three pieces below 2^32.
 const PIECES: usize = 3 * LEAVES * LEAF;
 // Digits of all leaves when every piece is padded to h digits.
-const SPREAD: usize = 1536;
+const SPREAD: usize = 2 * (N - 1);
 /// The most digits h with `cut = B^h` below `2^32`, as `(h, cut)`.
 /// Compile-time only.
 const fn piece(base: u32) -> (usize, u32) {
@@ -104,6 +103,7 @@ const fn piece(base: u32) -> (usize, u32) {
 pub(crate) fn pack<const B: u32, const L: usize>(p: &Poly) -> [u8; L] {
     let (k, g) = const { group(B) };
     let bits = const { group_bits(B) };
+    const { assert!(B >= 2 && B <= super::Q as u32 && L.div_ceil(8) <= CAP) };
     let n = L.div_ceil(8);
     let count = const { N.div_ceil(group(B).0) };
     let mut limbs = Wipe::new([0u64; CAP]);
@@ -159,9 +159,9 @@ fn div_limb(u1: u64, u0: u64, d: u64, inv: u64) -> (u64, u64) {
 // out-of-order core. Every length below is a public function of B.
 const LEAF: usize = 8;
 const LEVELS: usize = 5;
-const LEAVES: usize = 17;
+const LEAVES: usize = (N + 1).div_ceil(6 * LEAF);
 // Limbs in the largest divisor or reciprocal.
-const WIDE: usize = 120;
+const WIDE: usize = if N == 769 { 120 } else { 128 };
 // Limbs in one tree level.
 const ROW: usize = 2 * WIDE;
 // Both constants sit FRONT limbs into their arrays, with zero limbs on each
@@ -612,17 +612,18 @@ mod tests {
             }
             assert_eq!(bound, power::<L>(B), "base {B}");
         }
-        check::<769, { bytes(769) }>();
-        check::<360, { bytes(360) }>();
+        check::<{ super::super::Q as u32 }, { bytes(super::super::Q as u32) }>();
+        check::<{ super::super::Q2 as u32 }, { bytes(super::super::Q2 as u32) }>();
         check::<12, { bytes(12) }>();
     }
     #[test]
     fn unpack_matches_short_division() {
-        check::<769, { bytes(769) }>();
-        check::<360, { bytes(360) }>();
+        check::<{ super::super::Q as u32 }, { bytes(super::super::Q as u32) }>();
+        check::<{ super::super::Q2 as u32 }, { bytes(super::super::Q2 as u32) }>();
         check::<4, { bytes(4) }>();
         check::<12, { bytes(12) }>();
         check::<256, { bytes(256) }>();
         check::<768, { bytes(768) }>();
+        check::<600, { bytes(600) }>();
     }
 }

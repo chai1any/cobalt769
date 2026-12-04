@@ -14,7 +14,7 @@
 //! Only integers appear, so every implementation computes the same `C`. The
 //! schedule of operations is the same for every candidate: quotients use a
 //! restoring division, and table lookups scan the whole table.
-use crate::{
+use super::{
     N, Poly, Q, Q2,
     bch::{BLOCKS, LABEL, LENGTH, SIGN, WORDS, word},
 };
@@ -23,7 +23,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 /// Fractional bits of the certificate: terms are multiples of `2^-448`.
 const SCALE_BITS: u32 = 448;
 /// A key is acceptable if its bound is at most `2^-ACCEPT_BITS`.
-const ACCEPT_BITS: u32 = 142;
+const ACCEPT_BITS: u32 = super::CERT_BITS;
 /// Terms below `2^-CAP_BITS` are rounded up to it.
 const CAP_BITS: u64 = 384;
 /// Exponents are kept in steps of `1 / FRAC` bits.
@@ -45,7 +45,7 @@ impl Certificate {
         std::array::from_fn(|i| (self.0[i / 8] >> (8 * (i % 8))) as u8)
     }
 
-    /// Whether the bound is at most `2^(448 - 142) = 2^306`.
+    /// Whether the scaled numerator is at most `2^(448 - ACCEPT_BITS)`.
     pub(crate) fn acceptable(&self) -> bool {
         const LIMIT: u32 = SCALE_BITS - ACCEPT_BITS;
         const LIMB: usize = (LIMIT / 64) as usize;
@@ -60,7 +60,7 @@ impl Certificate {
 /// reference does, by eight integer square roots followed by +1. Entry zero stands for `2^64 + 1`: it holds the low limb and
 /// the high bit is treated separately below. The `power_table` test checks
 /// every entry.
-const POW: [u64; FRAC as usize] = [
+pub(crate) const POW: [u64; FRAC as usize] = [
     1,
     17664662643191237677,
     16915738899553466671,
@@ -201,7 +201,7 @@ impl Sums {
 }
 /// Gram matrices of the multiplication-by-`a` rows of every block.
 //
-// Row j of block b lists a's contribution to coefficient i = b + 24j:
+// Row j of block b lists a's contribution to coefficient i = b + BLOCKS*j:
 // a[(i-l) mod N] in column l, plus the fold term a[(i-1-l) mod N] from
 // column i onward when i >= 1. With lag = hi - lo and cyclic indices, the
 // product of rows lo <= hi is
@@ -209,7 +209,7 @@ impl Sums {
 //   + [hi>=1] sum_{u>=hi} a[u]a[u-lag+1] + [lo>=1] sum_{u>=hi} a[u]a[u-lag].
 // Three suffix sums per lag give every block's products at public indices.
 // Entry (b*32 + i)*32 + j holds rows i >= j of block b.
-fn gram(a: &Poly) -> Zeroizing<Vec<i32>> {
+pub(crate) fn gram(a: &Poly) -> Zeroizing<Vec<i32>> {
     // Three copies of a, so that cyclic indices become offsets.
     let mut ext = Zeroizing::new([0i32; 3 * N]);
     let (first, rest) = ext.split_at_mut(N);
@@ -342,16 +342,17 @@ mod tests {
     #[test]
     fn acceptance_limit() {
         let mut limit = [0u64; 8];
-        limit[4] = 1 << 50;
+        const INDEX: usize = ((SCALE_BITS - ACCEPT_BITS) / 64) as usize;
+        limit[INDEX] = 1 << ((SCALE_BITS - ACCEPT_BITS) % 64);
         assert!(Certificate(limit).acceptable());
         limit[0] = 1;
         assert!(!Certificate(limit).acceptable());
         limit[0] = 0;
-        limit[5] = 1;
+        limit[INDEX + 1] = 1;
         assert!(!Certificate(limit).acceptable());
-        limit[5] = 0;
-        limit[4] -= 1;
-        limit[..4].fill(u64::MAX);
+        limit[INDEX + 1] = 0;
+        limit[INDEX] -= 1;
+        limit[..INDEX].fill(u64::MAX);
         assert!(Certificate(limit).acceptable());
     }
 }
