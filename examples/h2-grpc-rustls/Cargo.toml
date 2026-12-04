@@ -1,0 +1,23 @@
+[package]
+name = "cobalt-h2-grpc-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cobalt769 = { path = "../../cobalt769-rs" }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+tokio-rustls = "0.26"
+hyper = { version = "1", features = ["http2", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rcgen = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[profile.release.package.keccak]
+opt-level = 2
