@@ -1,0 +1,203 @@
+diff --git a/Makefile.in b/Makefile.in
+index 4617ceb..8026c89 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -114,7 +114,7 @@ LIBSSH_OBJS=${LIBOPENSSH_OBJS} \
+ 	hmac.o ed25519.o hash.o \
+ 	kex.o kex-names.o kexdh.o kexgex.o kexecdh.o kexc25519.o \
+ 	kexgexc.o kexgexs.o \
+-	kexsntrup761x25519.o kexmlkem768x25519.o sntrup761.o kexgen.o \
++	kexsntrup761x25519.o kexmlkem768x25519.o kexcobalt769.o sntrup761.o kexgen.o \
+ 	sftp-realpath.o platform-pledge.o platform-tracing.o platform-misc.o \
+ 	sshbuf-io.o
+ 
+diff --git a/kex-names.c b/kex-names.c
+index ec840c1..4c2dbb8 100644
+--- a/kex-names.c
++++ b/kex-names.c
+@@ -85,6 +85,8 @@ static const struct kexalg kexalgs[] = {
+ #ifdef USE_MLKEM768X25519
+ 	{ KEX_MLKEM768X25519_SHA256, KEX_KEM_MLKEM768X25519_SHA256, 0,
+ 	    SSH_DIGEST_SHA256 },
++	{ KEX_COBALT769_SHA256, KEX_KEM_COBALT769_SHA256, 0,
++	    SSH_DIGEST_SHA256 },
+ #endif
+ #endif /* HAVE_EVP_SHA256 || !WITH_OPENSSL */
+ 	{ NULL, 0, -1, -1},
+diff --git a/kex.c b/kex.c
+index 6b957e5..4fedab0 100644
+--- a/kex.c
++++ b/kex.c
+@@ -51,6 +51,7 @@
+ #include "cipher.h"
+ #include "sshkey.h"
+ #include "kex.h"
++#include "cobalt769.h"
+ #include "log.h"
+ #include "mac.h"
+ #include "match.h"
+@@ -741,6 +742,8 @@ kex_free(struct kex *kex)
+ 	sshkey_free(kex->initial_hostkey);
+ 	free(kex->failed_choice);
+ 	free(kex->hostkey_alg);
++	if (kex->cobalt769_client_key != NULL)
++		cobalt769_expanded_key_free(kex->cobalt769_client_key);
+ 	free(kex->name);
+ 	free(kex);
+ }
+diff --git a/kex.h b/kex.h
+index d08988b..c75686d 100644
+--- a/kex.h
++++ b/kex.h
+@@ -65,6 +65,7 @@
+ #define	KEX_SNTRUP761X25519_SHA512	"sntrup761x25519-sha512"
+ #define	KEX_SNTRUP761X25519_SHA512_OLD	"sntrup761x25519-sha512@openssh.com"
+ #define	KEX_MLKEM768X25519_SHA256	"mlkem768x25519-sha256"
++#define	KEX_COBALT769_SHA256		"cobalt769-sha256@cobalt769.org"
+ 
+ #define COMP_NONE	0
+ #define COMP_DELAYED	2
+@@ -103,6 +104,7 @@ enum kex_exchange {
+ 	KEX_C25519_SHA256,
+ 	KEX_KEM_SNTRUP761X25519_SHA512,
+ 	KEX_KEM_MLKEM768X25519_SHA256,
++	KEX_KEM_COBALT769_SHA256,
+ 	KEX_MAX
+ };
+ 
+@@ -182,6 +184,7 @@ struct kex {
+ 	u_char c25519_client_pubkey[CURVE25519_SIZE]; /* 25519 */
+ 	u_char sntrup761_client_key[crypto_kem_sntrup761_SECRETKEYBYTES]; /* KEM */
+ 	u_char mlkem768_client_key[crypto_kem_mlkem768_SECRETKEYBYTES]; /* KEM */
++	struct cobalt769_expanded_key *cobalt769_client_key; /* KEM */
+ 	struct sshbuf *client_pub;
+ };
+ 
+@@ -253,6 +256,11 @@ int	 kex_kem_mlkem768x25519_enc(struct kex *, const struct sshbuf *,
+     struct sshbuf **, struct sshbuf **);
+ int	 kex_kem_mlkem768x25519_dec(struct kex *, const struct sshbuf *,
+     struct sshbuf **);
++int	 kex_kem_cobalt769_keypair(struct kex *);
++int	 kex_kem_cobalt769_enc(struct kex *, const struct sshbuf *,
++    struct sshbuf **, struct sshbuf **);
++int	 kex_kem_cobalt769_dec(struct kex *, const struct sshbuf *,
++    struct sshbuf **);
+ 
+ int	 kex_dh_keygen(struct kex *);
+ int	 kex_dh_compute_key(struct kex *, BIGNUM *, struct sshbuf *);
+diff --git a/kexgen.c b/kexgen.c
+index 40d688d..179d4ef 100644
+--- a/kexgen.c
++++ b/kexgen.c
+@@ -123,6 +123,9 @@ kex_gen_client(struct ssh *ssh)
+ 	case KEX_KEM_MLKEM768X25519_SHA256:
+ 		r = kex_kem_mlkem768x25519_keypair(kex);
+ 		break;
++	case KEX_KEM_COBALT769_SHA256:
++		r = kex_kem_cobalt769_keypair(kex);
++		break;
+ 	default:
+ 		r = SSH_ERR_INVALID_ARGUMENT;
+ 		break;
+@@ -199,6 +202,10 @@ input_kex_gen_reply(int type, u_int32_t seq, struct ssh *ssh)
+ 		r = kex_kem_mlkem768x25519_dec(kex, server_blob,
+ 		    &shared_secret);
+ 		break;
++	case KEX_KEM_COBALT769_SHA256:
++		r = kex_kem_cobalt769_dec(kex, server_blob,
++		    &shared_secret);
++		break;
+ 	default:
+ 		r = SSH_ERR_INVALID_ARGUMENT;
+ 		break;
+@@ -323,6 +330,10 @@ input_kex_gen_init(int type, u_int32_t seq, struct ssh *ssh)
+ 		r = kex_kem_mlkem768x25519_enc(kex, client_pubkey,
+ 		    &server_pubkey, &shared_secret);
+ 		break;
++	case KEX_KEM_COBALT769_SHA256:
++		r = kex_kem_cobalt769_enc(kex, client_pubkey,
++		    &server_pubkey, &shared_secret);
++		break;
+ 	default:
+ 		r = SSH_ERR_INVALID_ARGUMENT;
+ 		break;
+diff --git a/monitor.c b/monitor.c
+index 2179553..7fd73e1 100644
+--- a/monitor.c
++++ b/monitor.c
+@@ -1861,6 +1861,7 @@ monitor_apply_keystate(struct ssh *ssh, struct monitor *pmonitor)
+ 	kex->kex[KEX_C25519_SHA256] = kex_gen_server;
+ 	kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_server;
+ 	kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_server;
++	kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_server;
+ 	kex->load_host_public_key=&get_hostkey_public_by_type;
+ 	kex->load_host_private_key=&get_hostkey_private_by_type;
+ 	kex->host_key_index=&get_hostkey_index;
+diff --git a/myproposal.h b/myproposal.h
+index 8fe9276..98990c7 100644
+--- a/myproposal.h
++++ b/myproposal.h
+@@ -25,6 +25,7 @@
+  */
+ 
+ #define KEX_SERVER_KEX	\
++	"cobalt769-sha256@cobalt769.org," \
+ 	"mlkem768x25519-sha256," \
+ 	"sntrup761x25519-sha512," \
+ 	"sntrup761x25519-sha512@openssh.com," \
+diff --git a/ssh-keyscan.c b/ssh-keyscan.c
+index 3436c0b..bc35670 100644
+--- a/ssh-keyscan.c
++++ b/ssh-keyscan.c
+@@ -304,6 +304,7 @@ keygrab_ssh2(con *c)
+ 	c->c_ssh->kex->kex[KEX_C25519_SHA256] = kex_gen_client;
+ 	c->c_ssh->kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_client;
+ 	c->c_ssh->kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_client;
++	c->c_ssh->kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_client;
+ 	ssh_set_verify_host_key_callback(c->c_ssh, key_print_wrapper);
+ 	/*
+ 	 * do the key-exchange until an error occurs or until
+diff --git a/ssh_api.c b/ssh_api.c
+index 7bdcee1..b9c72e8 100644
+--- a/ssh_api.c
++++ b/ssh_api.c
+@@ -135,6 +135,7 @@ ssh_init(struct ssh **sshp, int is_server, struct kex_params *kex_params)
+ 		ssh->kex->kex[KEX_C25519_SHA256] = kex_gen_server;
+ 		ssh->kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_server;
+ 		ssh->kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_server;
++	ssh->kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_server;
+ 		ssh->kex->load_host_public_key=&_ssh_host_public_key;
+ 		ssh->kex->load_host_private_key=&_ssh_host_private_key;
+ 		ssh->kex->sign=&_ssh_host_key_sign;
+@@ -154,6 +155,7 @@ ssh_init(struct ssh **sshp, int is_server, struct kex_params *kex_params)
+ 		ssh->kex->kex[KEX_C25519_SHA256] = kex_gen_client;
+ 		ssh->kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_client;
+ 		ssh->kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_client;
++	ssh->kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_client;
+ 		ssh->kex->verify_host_key =&_ssh_verify_host_key;
+ 	}
+ 	*sshp = ssh;
+diff --git a/sshconnect2.c b/sshconnect2.c
+index 1ee6000..80956a8 100644
+--- a/sshconnect2.c
++++ b/sshconnect2.c
+@@ -275,6 +275,7 @@ ssh_kex2(struct ssh *ssh, char *host, struct sockaddr *hostaddr, u_short port,
+ 	ssh->kex->kex[KEX_C25519_SHA256] = kex_gen_client;
+ 	ssh->kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_client;
+ 	ssh->kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_client;
++	ssh->kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_client;
+ 	ssh->kex->verify_host_key=&verify_host_key_callback;
+ 
+ 	ssh_dispatch_run_fatal(ssh, DISPATCH_BLOCK, &ssh->kex->done);
+diff --git a/sshd-auth.c b/sshd-auth.c
+index 30eecd8..c8ecdbb 100644
+--- a/sshd-auth.c
++++ b/sshd-auth.c
+@@ -861,6 +861,7 @@ do_ssh2_kex(struct ssh *ssh)
+ 	kex->kex[KEX_C25519_SHA256] = kex_gen_server;
+ 	kex->kex[KEX_KEM_SNTRUP761X25519_SHA512] = kex_gen_server;
+ 	kex->kex[KEX_KEM_MLKEM768X25519_SHA256] = kex_gen_server;
++	kex->kex[KEX_KEM_COBALT769_SHA256] = kex_gen_server;
+ 	kex->load_host_public_key=&get_hostkey_public_by_type;
+ 	kex->load_host_private_key=&get_hostkey_private_by_type;
+ 	kex->host_key_index=&get_hostkey_index;
