@@ -1,6 +1,30 @@
+<p align="center">
+  <a href="https://encryption.red">
+    <img src="logo/encryption-red.svg" alt="ENCRYPTION.red" width="400" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://chony.si">
+    <img src="logo/chony-badge.png" alt="Chony Inc" height="24" align="absmiddle" />
+  </a>
+  &nbsp;A research by <a href="https://chony.si"><strong>Chony Inc</strong></a>
+</p>
+
+<p align="center">
+  <strong>Cobalt-769 / 769D / 1033 &mdash; Artin&ndash;Schreier Inert Prime-Field PQC</strong><br/>
+  <a href="https://cobalt769.org">Website</a> &middot;
+  <a href="https://cobalt769.org/cobalt769.pdf">Whitepaper (PDF)</a> &middot;
+  <a href="https://cobalt769.org/benchmarks">50 Live Benchmarks</a> &middot;
+  <a href="https://cobalt769.org/blog">Process</a> &middot;
+  <a href="https://encryption.red">ENCRYPTION.red</a>
+</p>
+
+---
+
 # Cobalt
 
-Post-quantum key encapsulation over the Artin–Schreier inert prime fields $\mathbb{F}_Q[x]/(x^Q - x - 1)$.
+Post-quantum key encapsulation over the Artin–Schreier inert prime fields $\mathbb{F}_Q[x]/(x^Q - x - 1)$, part of the [**ENCRYPTION.red**](https://encryption.red) research program.
 
 Cobalt-769 is **23.5% smaller than ML-KEM-768** (`1,739 B` vs `2,272 B`), **17.9 µs encaps / 20.6 µs decaps** in `#![forbid(unsafe_code)]` safe Rust, with zero cyclotomics, zero proper subfields, and zero hardware `div`/`idiv` instructions across `opt-level = z, s, 2, 3`.
 
@@ -77,6 +101,6 @@ with cobalt769.ExpandedKey(seed) as sk:
 
 ## Credits & License
 
-Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony](https://chony.si), built with **Tow**, **Fusion**, and **Dork**.
+Created by Chaitanya Mishra ([chaitanya@chony.si](mailto:chaitanya@chony.si)) and Aditya Singh Bhandari (Mony) at [Chony Inc](https://chony.si), built with **Tow**, **Fusion**, and **Dork**. Part of [ENCRYPTION.red](https://encryption.red) ([`chai1any/encryption`](https://github.com/chai1any/encryption)).
 
 Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE).
