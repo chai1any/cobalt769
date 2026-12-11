@@ -3,7 +3,9 @@
 /// `recip = u32::MAX / d`.
 ///
 /// The estimate `x * recip / 2^32` is the quotient or one less, because
-/// `recip > 2^32 / d - 1` and `x < 2^32`. One masked step corrects it.
+/// `recip >= 2^32 / d - 1` (with equality for `d = 2`) and `x < 2^32`, so
+/// the unrounded estimate falls short of `x / d` by strictly less than one.
+/// One masked step corrects it.
 #[inline(always)]
 pub(crate) const fn divrem_u32(x: u32, d: u32, recip: u32) -> (u32, u32) {
     let q = ((x as u64 * recip as u64) >> 32) as u32;

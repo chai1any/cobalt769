@@ -72,3 +72,31 @@ pub(crate) fn inverse(a: &Poly) -> Wipe<i32, N> {
         mod_q(scale * i32::from(v[N - 1 - i]))
     }))
 }
+
+/// Executable specification of the recurrence on the two smallest inputs,
+/// for each ring that includes this file. Inputs and outputs are canonical
+/// coefficient vectors, independent of the internal Montgomery scaling.
+#[cfg(test)]
+mod inverse_spec {
+    use super::*;
+
+    #[test]
+    fn inverse_of_one_is_one() {
+        let mut one = [0i32; N];
+        one[0] = 1;
+        let inv = inverse(&one);
+        assert_eq!(inv[0], 1);
+        assert!(inv[1..].iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn inverse_of_x_is_x_to_the_n_minus_1_minus_1() {
+        // x (x^(N-1) - 1) = x^N - x = 1 in F_Q[x] / (x^N - x - 1).
+        let mut x = [0i32; N];
+        x[1] = 1;
+        let inv = inverse(&x);
+        assert_eq!(inv[0], Q - 1);
+        assert_eq!(inv[N - 1], 1);
+        assert!(inv[1..N - 1].iter().all(|&v| v == 0));
+    }
+}

@@ -287,7 +287,7 @@ def _hist(w, den, union_bits):
     return np.bincount(k.ravel(), minlength=CAP_BITS * FRAC + 1)
 
 def dfr_certificate(f, g):
-    """Integer C with  Pr_coins[decryption failure | key, message] <= C * 2^-(CAP_BITS+64)   (Theorem 2 of the report).
+    """Integer C with  Pr_coins[decryption failure | key, message] <= C * 2^-(CAP_BITS+64)   (the "Fresh-Coins Per-Key DFR Bound for Cobalt-769D" theorem of the Cobalt-769 paper, v0.1.0, Section 6; fresh uniform coins).
     Exact noise identity:  q*(W - (q2/2) v) = Z  (mod q*q2),   Z = q2*(g*r) + D*f,
       r_l ~ CBD(1), independent (sub-Gaussian proxy 1/2);
       D_l = ideal dither rounding residue: given r, independent, mean 0, supported on two points q apart (proxy q^2/4).
